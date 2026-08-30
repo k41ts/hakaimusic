@@ -1,0 +1,48 @@
+package com.hakai.music.domain.repository
+
+import com.hakai.music.domain.model.PlaybackState
+import com.hakai.music.domain.model.QueueSnapshot
+import com.hakai.music.domain.model.RepeatMode
+import com.hakai.music.domain.model.Track
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * The only playback surface the UI is allowed to touch. Everything behind it — the media session,
+ * the engines, the WebView — stays in the playback layer.
+ */
+interface PlaybackController {
+
+    val state: StateFlow<PlaybackState>
+
+    val queue: StateFlow<QueueSnapshot>
+
+    fun playNow(tracks: List<Track>, startIndex: Int = 0)
+
+    fun togglePlayPause()
+
+    fun play()
+
+    fun pause()
+
+    fun skipToNext()
+
+    fun skipToPrevious()
+
+    fun skipToQueueIndex(index: Int)
+
+    fun seekTo(positionMs: Long)
+
+    fun setRepeatMode(mode: RepeatMode)
+
+    fun setShuffleEnabled(enabled: Boolean)
+
+    fun setSpeed(speed: Float)
+
+    fun addToQueue(tracks: List<Track>, playNext: Boolean = false)
+
+    fun removeFromQueue(index: Int)
+
+    fun moveQueueItem(from: Int, to: Int)
+
+    fun clearQueue()
+}

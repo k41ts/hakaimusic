@@ -1,0 +1,141 @@
+package com.hakai.music.presentation.screens.library
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hakai.music.R
+import com.hakai.music.domain.model.Track
+import com.hakai.music.presentation.components.Artwork
+import com.hakai.music.presentation.components.EmptyState
+import com.hakai.music.presentation.components.FilterChipRow
+import com.hakai.music.presentation.components.TrackRow
+import com.hakai.music.presentation.theme.HakaiTheme
+
+@Composable
+fun LibraryScreen(
+    contentPadding: PaddingValues,
+    onPlay: (List<Track>, Int) -> Unit,
+    onPlaylistClick: (String) -> Unit,
+    viewModel: LibraryViewModel = hiltViewModel(),
+) {
+    val content by viewModel.content.collectAsStateWithLifecycle()
+    val tab by viewModel.tab.collectAsStateWithLifecycle()
+
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Text(
+            text = "LIBRARY",
+            style = MaterialTheme.typography.displayMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(HakaiTheme.spacing.lg),
+        )
+
+        FilterChipRow(
+            options = LibraryTab.entries,
+            selected = tab,
+            label = { it.label },
+            onSelect = viewModel::selectTab,
+            contentPadding = PaddingValues(horizontal = HakaiTheme.spacing.lg),
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
+        ) {
+            when (tab) {
+                LibraryTab.FAVORITES -> if (content.favorites.isEmpty()) {
+                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                } else {
+                    itemsIndexed(content.favorites, key = { _, track -> track.id }) { index, track ->
+                        TrackRow(track = track, onClick = { onPlay(content.favorites, index) })
+                    }
+                }
+
+                LibraryTab.PLAYLISTS -> if (content.playlists.isEmpty()) {
+                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                } else {
+                    items(content.playlists, key = { it.id }) { playlist ->
+                        PlaylistRow(
+                            title = playlist.title,
+                            subtitle = "${playlist.trackCount} songs",
+                            thumbnailUrl = playlist.thumbnailUrl,
+                            onClick = { onPlaylistClick(playlist.id) },
+                        )
+                    }
+                }
+
+                LibraryTab.HISTORY -> if (content.history.isEmpty()) {
+                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                } else {
+                    val tracks = content.history.map { it.track }
+                    itemsIndexed(content.history, key = { _, entry -> entry.track.id }) { index, entry ->
+                        TrackRow(
+                            track = entry.track,
+                            subtitle = "Played ${entry.playCount}×",
+                            onClick = { onPlay(tracks, index) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistRow(
+    title: String,
+    subtitle: String,
+    thumbnailUrl: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = HakaiTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.md),
+    ) {
+        Artwork(
+            url = thumbnailUrl,
+            fallbackText = title,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.size(52.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

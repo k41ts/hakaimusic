@@ -1,0 +1,107 @@
+package com.hakai.music.source.youtube
+
+import com.hakai.music.domain.model.Channel
+import com.hakai.music.domain.model.Playlist
+import com.hakai.music.domain.model.SearchFilter
+import com.hakai.music.domain.model.SearchPage
+import com.hakai.music.domain.model.SearchResult
+import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.model.TrackSource
+import com.hakai.music.source.api.MediaSource
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+@Singleton
+class YoutubeMediaSource @Inject constructor(
+    private val client: InnerTubeClient,
+) : MediaSource {
+
+    override suspend fun search(
+        query: String,
+        continuation: String?,
+        filter: SearchFilter,
+    ): SearchPage {
+        val response = client.search(query, continuation, filter.innerTubeParams())
+        return SearchPage(
+            results = RendererParser.parseResults(response),
+            continuation = RendererParser.findContinuation(response),
+        )
+    }
+
+    override suspend fun getTrack(id: String): Track? {
+        val response = client.player(id)
+        val details = response["videoDetails"]?.jsonObject ?: return null
+        return Track(
+            id = details["videoId"]?.jsonPrimitive?.content ?: id,
+            title = details["title"]?.jsonPrimitive?.content ?: return null,
+            artist = details["author"]?.jsonPrimitive?.content,
+            channelId = details["channelId"]?.jsonPrimitive?.content,
+            thumbnailUrl = RendererParser.thumbnailOf(details),
+            durationMs = details["lengthSeconds"]?.jsonPrimitive?.content?.toLongOrNull()?.times(1000L),
+            source = TrackSource.YOUTUBE,
+            addedAt = null,
+        )
+    }
+
+    override suspend fun getPlaylist(id: String, continuation: String?): Playlist {
+        val browseId = if (id.startsWith("VL")) id else "VL$id"
+        val response = client.browse(browseId, continuation, params = null)
+        val tracks = RendererParser.parseTracks(response)
+        return Playlist(
+            id = id,
+            title = response.headerTitle() ?: id,
+            author = null,
+            thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl,
+            trackCount = tracks.size,
+            tracks = tracks,
+            continuation = RendererParser.findContinuation(response),
+            isLocal = false,
+        )
+    }
+
+    override suspend fun getChannel(id: String, continuation: String?): Channel {
+        val response = client.browse(id, continuation, params = CHANNEL_VIDEOS_PARAMS)
+        val tracks = RendererParser.parseTracks(response)
+        return Channel(
+            id = id,
+            name = response.headerTitle() ?: id,
+            avatarUrl = null,
+            subscriberLabel = null,
+            tracks = tracks,
+            continuation = RendererParser.findContinuation(response),
+        )
+    }
+
+    override suspend fun getRelated(id: String, continuation: String?): SearchPage {
+        val response = client.next(videoId = id, playlistId = null, continuation = continuation)
+        return SearchPage(
+            results = RendererParser.parseResults(response)
+                .filterNot { it is SearchResult.TrackResult && it.track.id == id },
+            continuation = RendererParser.findContinuation(response),
+        )
+    }
+
+    private fun JsonObject.headerTitle(): String? {
+        val header = this["header"]?.jsonObject ?: this["metadata"]?.jsonObject ?: return null
+        return RendererParser.findTitle(header)
+    }
+
+    /**
+     * Search filter tokens. These are opaque protobuf-derived strings that YouTube expects
+     * verbatim; they are stable across client versions but not derivable, so they are pinned here.
+     */
+    private fun SearchFilter.innerTubeParams(): String? = when (this) {
+        SearchFilter.ALL -> null
+        SearchFilter.TRACKS, SearchFilter.VIDEOS -> "EgIQAQ=="
+        SearchFilter.PLAYLISTS -> "EgIQAw=="
+        SearchFilter.CHANNELS -> "EgIQAg=="
+    }
+
+    private companion object {
+        /** Channel "Videos" tab. */
+        const val CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3M="
+    }
+}

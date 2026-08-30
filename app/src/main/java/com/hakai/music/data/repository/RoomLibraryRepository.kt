@@ -1,0 +1,217 @@
+package com.hakai.music.data.repository
+
+import com.hakai.music.core.util.Clock
+import com.hakai.music.data.local.dao.FavoriteDao
+import com.hakai.music.data.local.dao.HistoryDao
+import com.hakai.music.data.local.dao.PlaylistDao
+import com.hakai.music.data.local.dao.PlaylistSummaryRow
+import com.hakai.music.data.local.dao.QueueDao
+import com.hakai.music.data.local.dao.SettingDao
+import com.hakai.music.data.local.dao.TrackDao
+import com.hakai.music.data.local.entity.FavoriteEntity
+import com.hakai.music.data.local.entity.HistoryEntity
+import com.hakai.music.data.local.entity.PlaylistEntity
+import com.hakai.music.data.local.entity.PlaylistTrackEntity
+import com.hakai.music.data.local.entity.QueueEntity
+import com.hakai.music.data.local.entity.SettingEntity
+import com.hakai.music.data.mapper.toDomain
+import com.hakai.music.data.mapper.toEntity
+import com.hakai.music.di.IoDispatcher
+import com.hakai.music.domain.model.HistoryEntry
+import com.hakai.music.domain.model.Playlist
+import com.hakai.music.domain.model.QueueItem
+import com.hakai.music.domain.model.QueueSnapshot
+import com.hakai.music.domain.model.RepeatMode
+import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.repository.LibraryRepository
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Singleton
+class RoomLibraryRepository @Inject constructor(
+    private val trackDao: TrackDao,
+    private val favoriteDao: FavoriteDao,
+    private val historyDao: HistoryDao,
+    private val playlistDao: PlaylistDao,
+    private val queueDao: QueueDao,
+    private val settingDao: SettingDao,
+    private val clock: Clock,
+    private val json: Json,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+) : LibraryRepository {
+
+    override fun observeFavorites(): Flow<List<Track>> =
+        favoriteDao.observeFavorites().map { rows -> rows.map { it.toDomain() } }.flowOn(ioDispatcher)
+
+    override fun observeIsFavorite(trackId: String): Flow<Boolean> =
+        favoriteDao.observeIsFavorite(trackId).flowOn(ioDispatcher)
+
+    override suspend fun setFavorite(track: Track, favorite: Boolean) = withContext(ioDispatcher) {
+        if (favorite) {
+            trackDao.upsertAll(listOf(track.toEntity()))
+            favoriteDao.insert(FavoriteEntity(trackId = track.id, addedAt = clock.nowMillis()))
+        } else {
+            favoriteDao.delete(track.id)
+        }
+    }
+
+    override fun observeHistory(limit: Int): Flow<List<HistoryEntry>> =
+        historyDao.observeHistory(limit).map { rows -> rows.map { it.toDomain() } }.flowOn(ioDispatcher)
+
+    override suspend fun recordPlayback(track: Track, playedAtMillis: Long) = withContext(ioDispatcher) {
+        trackDao.upsertAll(listOf(track.toEntity()))
+        val previous = historyDao.findById(track.id)
+        historyDao.upsert(
+            HistoryEntity(
+                trackId = track.id,
+                playedAt = playedAtMillis,
+                playCount = (previous?.playCount ?: 0) + 1,
+            ),
+        )
+    }
+
+    override suspend fun clearHistory() = withContext(ioDispatcher) { historyDao.clear() }
+
+    override fun observePlaylists(): Flow<List<Playlist>> =
+        playlistDao.observePlaylistSummaries()
+            .map { rows -> rows.map { it.toDomain() } }
+            .flowOn(ioDispatcher)
+
+    override fun observePlaylist(playlistId: String): Flow<Playlist?> =
+        combine(
+            playlistDao.observePlaylist(playlistId),
+            playlistDao.observeTracks(playlistId),
+        ) { entity, tracks ->
+            entity?.toDomain(tracks.map { it.toDomain() })
+        }.flowOn(ioDispatcher)
+
+    override suspend fun createPlaylist(title: String, tracks: List<Track>): String =
+        withContext(ioDispatcher) {
+            val now = clock.nowMillis()
+            val id = UUID.randomUUID().toString()
+            playlistDao.upsert(PlaylistEntity(id = id, title = title, createdAt = now, updatedAt = now))
+            if (tracks.isNotEmpty()) addTracksInternal(id, tracks, now)
+            id
+        }
+
+    override suspend fun renamePlaylist(playlistId: String, title: String) = withContext(ioDispatcher) {
+        playlistDao.rename(playlistId, title, clock.nowMillis())
+    }
+
+    override suspend fun deletePlaylist(playlistId: String) = withContext(ioDispatcher) {
+        playlistDao.delete(playlistId)
+    }
+
+    override suspend fun addToPlaylist(playlistId: String, tracks: List<Track>) =
+        withContext(ioDispatcher) { addTracksInternal(playlistId, tracks, clock.nowMillis()) }
+
+    override suspend fun removeFromPlaylist(playlistId: String, trackId: String) =
+        withContext(ioDispatcher) {
+            playlistDao.deleteCrossRef(playlistId, trackId)
+            val remaining = playlistDao.crossRefs(playlistId).map { it.trackId }
+            playlistDao.replaceCrossRefs(playlistId, remaining, clock.nowMillis())
+        }
+
+    override suspend fun movePlaylistTrack(playlistId: String, from: Int, to: Int) =
+        withContext(ioDispatcher) {
+            val ids = playlistDao.crossRefs(playlistId).map { it.trackId }.toMutableList()
+            if (from !in ids.indices || to !in ids.indices) return@withContext
+            ids.add(to, ids.removeAt(from))
+            playlistDao.replaceCrossRefs(playlistId, ids, clock.nowMillis())
+        }
+
+    override suspend fun saveQueue(snapshot: QueueSnapshot) = withContext(ioDispatcher) {
+        trackDao.upsertAll(snapshot.items.map { it.track.toEntity() })
+        queueDao.replace(
+            snapshot.items.mapIndexed { index, item ->
+                QueueEntity(uid = item.uid, position = index, trackId = item.track.id)
+            },
+        )
+        settingDao.put(
+            SettingEntity(
+                key = KEY_QUEUE_CURSOR,
+                value = json.encodeToString(snapshot.toCursor()),
+            ),
+        )
+    }
+
+    override suspend fun loadQueue(): QueueSnapshot = withContext(ioDispatcher) {
+        val entries = queueDao.loadEntries()
+        if (entries.isEmpty()) return@withContext QueueSnapshot.EMPTY
+        val tracksById = trackDao.findByIds(entries.map { it.trackId }).associateBy { it.id }
+        val items = entries.mapNotNull { entry ->
+            tracksById[entry.trackId]?.let { QueueItem(uid = entry.uid, track = it.toDomain()) }
+        }
+        val cursor = settingDao.get(KEY_QUEUE_CURSOR)
+            ?.let { runCatching { json.decodeFromString<QueueCursor>(it) }.getOrNull() }
+            ?: QueueCursor()
+        QueueSnapshot(
+            items = items,
+            currentIndex = cursor.currentIndex.coerceIn(-1, items.lastIndex),
+            positionMs = cursor.positionMs,
+            repeatMode = RepeatMode.entries.firstOrNull { it.name == cursor.repeatMode } ?: RepeatMode.OFF,
+            shuffleEnabled = cursor.shuffleEnabled,
+        )
+    }
+
+    private suspend fun addTracksInternal(playlistId: String, tracks: List<Track>, now: Long) {
+        trackDao.upsertAll(tracks.map { it.toEntity() })
+        val start = playlistDao.countTracks(playlistId)
+        playlistDao.insertCrossRefs(
+            tracks.mapIndexed { index, track ->
+                PlaylistTrackEntity(playlistId = playlistId, trackId = track.id, position = start + index)
+            },
+        )
+        playlistDao.touch(playlistId, now)
+    }
+
+    private fun PlaylistSummaryRow.toDomain() = Playlist(
+        id = id,
+        title = title,
+        author = null,
+        thumbnailUrl = thumbnailUrl,
+        trackCount = trackCount,
+        tracks = emptyList(),
+        continuation = null,
+        isLocal = true,
+    )
+
+    private fun PlaylistEntity.toDomain(tracks: List<Track>) = Playlist(
+        id = id,
+        title = title,
+        author = null,
+        thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl,
+        trackCount = tracks.size,
+        tracks = tracks,
+        continuation = null,
+        isLocal = true,
+    )
+
+    private fun QueueSnapshot.toCursor() = QueueCursor(
+        currentIndex = currentIndex,
+        positionMs = positionMs,
+        repeatMode = repeatMode.name,
+        shuffleEnabled = shuffleEnabled,
+    )
+
+    @Serializable
+    private data class QueueCursor(
+        val currentIndex: Int = -1,
+        val positionMs: Long = 0L,
+        val repeatMode: String = RepeatMode.OFF.name,
+        val shuffleEnabled: Boolean = false,
+    )
+
+    private companion object {
+        const val KEY_QUEUE_CURSOR = "queue_cursor"
+    }
+}

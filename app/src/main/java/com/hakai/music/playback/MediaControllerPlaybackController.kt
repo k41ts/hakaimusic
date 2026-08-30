@@ -1,0 +1,275 @@
+package com.hakai.music.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.hakai.music.core.error.AppError
+import com.hakai.music.core.error.toAppError
+import com.hakai.music.core.logging.HakaiLog
+import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.util.Clock
+import com.hakai.music.di.ApplicationScope
+import com.hakai.music.di.MainDispatcher
+import com.hakai.music.domain.model.PlaybackEngineId
+import com.hakai.music.domain.model.PlaybackState
+import com.hakai.music.domain.model.PlaybackStatus
+import com.hakai.music.domain.model.QueueItem
+import com.hakai.music.domain.model.QueueSnapshot
+import com.hakai.music.domain.model.RepeatMode
+import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.repository.LibraryRepository
+import com.hakai.music.domain.repository.PlaybackController
+import com.hakai.music.playback.service.PlaybackService
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * The app-side face of playback. Connects to [PlaybackService] over a [MediaController] and mirrors
+ * the session into flows, so the UI never holds a player and survives Activity recreation.
+ */
+@UnstableApi
+@Singleton
+class MediaControllerPlaybackController @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    @param:ApplicationScope private val scope: CoroutineScope,
+    @param:MainDispatcher private val mainDispatcher: CoroutineDispatcher,
+    private val libraryRepository: LibraryRepository,
+    private val clock: Clock,
+) : PlaybackController {
+
+    private val _state = MutableStateFlow(PlaybackState.IDLE)
+    override val state: StateFlow<PlaybackState> = _state.asStateFlow()
+
+    private val _queue = MutableStateFlow(QueueSnapshot.EMPTY)
+    override val queue: StateFlow<QueueSnapshot> = _queue.asStateFlow()
+
+    private val connectLock = Mutex()
+    private var controller: MediaController? = null
+    private var progressJob: Job? = null
+    private var lastRecordedTrackId: String? = null
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish(player)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            HakaiLog.warn(LogArea.PLAYER, "player error ${error.errorCodeName}")
+            _state.value = _state.value.copy(
+                status = PlaybackStatus.FAILED,
+                error = error.cause?.toAppError() ?: AppError.PlaybackUnavailable,
+            )
+        }
+    }
+
+    override fun playNow(tracks: List<Track>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        withController { player ->
+            player.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
+            player.prepare()
+            player.play()
+        }
+    }
+
+    override fun togglePlayPause() = withController { player ->
+        if (player.isPlaying) player.pause() else player.play()
+    }
+
+    override fun play() = withController { it.play() }
+
+    override fun pause() = withController { it.pause() }
+
+    override fun skipToNext() = withController { it.seekToNextMediaItem() }
+
+    override fun skipToPrevious() = withController { it.seekToPreviousMediaItem() }
+
+    override fun skipToQueueIndex(index: Int) = withController { player ->
+        if (index in 0 until player.mediaItemCount) player.seekTo(index, 0L)
+    }
+
+    override fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0L)) }
+
+    override fun setRepeatMode(mode: RepeatMode) = withController { player ->
+        player.repeatMode = when (mode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        }
+    }
+
+    override fun setShuffleEnabled(enabled: Boolean) = withController {
+        it.shuffleModeEnabled = enabled
+    }
+
+    override fun setSpeed(speed: Float) = withController {
+        it.setPlaybackSpeed(speed.coerceIn(MIN_SPEED, MAX_SPEED))
+    }
+
+    override fun addToQueue(tracks: List<Track>, playNext: Boolean) = withController { player ->
+        val items = tracks.map { it.toMediaItem() }
+        if (playNext && player.mediaItemCount > 0) {
+            player.addMediaItems(player.currentMediaItemIndex + 1, items)
+        } else {
+            player.addMediaItems(items)
+        }
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    override fun removeFromQueue(index: Int) = withController { player ->
+        if (index in 0 until player.mediaItemCount) player.removeMediaItem(index)
+    }
+
+    override fun moveQueueItem(from: Int, to: Int) = withController { player ->
+        val count = player.mediaItemCount
+        if (from in 0 until count && to in 0 until count) player.moveMediaItem(from, to)
+    }
+
+    override fun clearQueue() = withController { it.clearMediaItems() }
+
+    private fun withController(block: (MediaController) -> Unit) {
+        scope.launch {
+            val player = connect() ?: return@launch
+            withContext(mainDispatcher) { block(player) }
+        }
+    }
+
+    private suspend fun connect(): MediaController? = connectLock.withLock {
+        controller?.let { return it }
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val connected = runCatching {
+            withContext(mainDispatcher) {
+                MediaController.Builder(context, token).buildAsync().await()
+            }
+        }.onFailure {
+            HakaiLog.error(LogArea.PLAYER, "media controller connection failed", it)
+        }.getOrNull() ?: return null
+
+        withContext(mainDispatcher) {
+            connected.addListener(listener)
+            publish(connected)
+        }
+        controller = connected
+        startProgressTicker()
+        restoreQueueIfEmpty(connected)
+        connected
+    }
+
+    /**
+     * The session only reports position on events, so a ticker is what keeps the seek bar moving.
+     * It runs only while something is actually playing.
+     */
+    private fun startProgressTicker() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive) {
+                val player = controller
+                if (player != null) {
+                    withContext(mainDispatcher) {
+                        if (player.isPlaying) publish(player)
+                    }
+                }
+                delay(PROGRESS_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun restoreQueueIfEmpty(player: MediaController) {
+        val hasItems = withContext(mainDispatcher) { player.mediaItemCount > 0 }
+        if (hasItems) return
+        val saved = libraryRepository.loadQueue()
+        if (saved.items.isEmpty()) return
+        withContext(mainDispatcher) {
+            player.setMediaItems(
+                saved.items.map { it.track.toMediaItem() },
+                saved.currentIndex.coerceAtLeast(0),
+                saved.positionMs,
+            )
+            player.repeatMode = when (saved.repeatMode) {
+                RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            }
+            player.shuffleModeEnabled = saved.shuffleEnabled
+            player.prepare()
+        }
+    }
+
+    private fun publish(player: Player) {
+        val items = (0 until player.mediaItemCount).map { index ->
+            QueueItem(uid = index.toLong(), track = player.getMediaItemAt(index).toTrack())
+        }
+        val repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+            else -> RepeatMode.OFF
+        }
+        val snapshot = QueueSnapshot(
+            items = items,
+            currentIndex = player.currentMediaItemIndex.takeIf { items.isNotEmpty() } ?: -1,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = repeatMode,
+            shuffleEnabled = player.shuffleModeEnabled,
+        )
+        _queue.value = snapshot
+
+        val track = snapshot.currentItem?.track
+        _state.value = PlaybackState(
+            track = track,
+            isPlaying = player.isPlaying,
+            status = when (player.playbackState) {
+                Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
+                Player.STATE_READY -> PlaybackStatus.READY
+                Player.STATE_ENDED -> PlaybackStatus.ENDED
+                else -> PlaybackStatus.IDLE
+            },
+            positionMs = snapshot.positionMs,
+            durationMs = player.duration.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
+            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+            speed = player.playbackParameters.speed,
+            repeatMode = repeatMode,
+            shuffleEnabled = player.shuffleModeEnabled,
+            engine = PlaybackEngineId.EXOPLAYER,
+            error = null,
+        )
+
+        persistOnTransition(track, snapshot)
+    }
+
+    /**
+     * Persisting on transitions rather than on every progress tick: a tick-rate write would hammer
+     * the database for no benefit, and the position is only worth a few seconds of accuracy.
+     */
+    private fun persistOnTransition(track: Track?, snapshot: QueueSnapshot) {
+        if (track == null || track.id == lastRecordedTrackId) return
+        lastRecordedTrackId = track.id
+        scope.launch {
+            libraryRepository.recordPlayback(track, clock.nowMillis())
+            libraryRepository.saveQueue(snapshot)
+        }
+    }
+
+    private companion object {
+        const val PROGRESS_INTERVAL_MS = 500L
+        const val MIN_SPEED = 0.25f
+        const val MAX_SPEED = 2.0f
+    }
+}
