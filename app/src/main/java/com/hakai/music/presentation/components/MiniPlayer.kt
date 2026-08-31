@@ -4,9 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +38,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
+import kotlin.math.abs
 import com.hakai.music.R
 import com.hakai.music.domain.model.PlaybackState
 import com.hakai.music.domain.model.PlaybackStatus
@@ -55,9 +64,14 @@ import kotlinx.coroutines.launch
  * The persistent player strip that sits above the navigation pill. It carries a thin progress rule
  * along its bottom edge so position is visible without opening the full player.
  *
- * A downward drag closes the listening session — [onClose] stops the audio, empties the queue and
- * takes the notification and lock-screen controls with it. It is a "I'm done" gesture, not a "hide
- * this" one, so the strip must never leave while the audio keeps going behind it.
+ * A drag in any of three directions — down, left or right — closes the listening session: [onClose]
+ * stops the audio, empties the queue and takes the notification and lock-screen controls with it.
+ * It is an "I'm done" gesture, not a "hide this" one, so the strip must never leave while the audio
+ * keeps going behind it.
+ *
+ * The strip follows the finger, and the gesture has exactly two endings: past the distance or
+ * velocity threshold it flies off the way it was pushed and closes, and short of it springs back to
+ * rest. It is never left sitting at some in-between offset.
  */
 @Composable
 fun MiniPlayer(
@@ -77,37 +91,44 @@ fun MiniPlayer(
     }
 
     val scope = rememberCoroutineScope()
-    val offsetY = remember { Animatable(0f) }
-    var heightPx by remember { mutableFloatStateOf(0f) }
-    val closeThresholdPx = with(LocalDensity.current) { CLOSE_DISTANCE.toPx() }
+    val offset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var sizePx by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val closeThresholdPx = with(density) { CLOSE_DISTANCE.toPx() }
+    val touchSlopPx = with(density) { TOUCH_SLOP.toPx() }
 
     // A new track re-arms the strip: an offset left over from a previous drag would otherwise show
     // the next track already half-swiped away.
-    LaunchedEffect(track.id) { offsetY.snapTo(0f) }
+    LaunchedEffect(track.id) { offset.snapTo(Offset.Zero) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onSizeChanged { heightPx = it.height.toFloat() }
-            .offset { IntOffset(0, offsetY.value.roundToInt()) }
-            .draggable(
-                orientation = Orientation.Vertical,
-                state = rememberDraggableState { delta ->
-                    // Downward only, and the strip never travels above its resting place.
-                    scope.launch { offsetY.snapTo((offsetY.value + delta).coerceAtLeast(0f)) }
-                },
-                onDragStopped = { velocity ->
-                    val closing = offsetY.value >= closeThresholdPx || velocity >= CLOSE_VELOCITY
-                    if (closing) {
-                        // Animating past its own height is what makes it leave rather than blink out.
-                        offsetY.animateTo(maxOf(heightPx * 2f, closeThresholdPx * 2f))
-                        onClose()
-                        offsetY.snapTo(0f)
-                    } else {
-                        offsetY.animateTo(0f)
-                    }
-                },
-            )
+            .onSizeChanged { sizePx = it }
+            .offset { IntOffset(offset.value.x.roundToInt(), offset.value.y.roundToInt()) }
+            .pointerInput(track.id) {
+                val velocityTracker = VelocityTracker()
+                detectDragGestures(
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        scope.launch {
+                            val next = offset.value + dragAmount
+                            // Sideways travels freely; upward does not, because there is nothing
+                            // above the strip to drag it into.
+                            offset.snapTo(Offset(next.x, next.y.coerceAtLeast(0f)))
+                        }
+                    },
+                    onDragCancel = { scope.launch { offset.animateTo(Offset.Zero) } },
+                    onDragEnd = {
+                        val velocity = velocityTracker.calculateVelocity()
+                        scope.launch {
+                            settle(offset, sizePx, closeThresholdPx, velocity, onClose)
+                        }
+                    },
+                )
+            }
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.large)
@@ -207,9 +228,53 @@ fun MiniPlayer(
 }
 
 /** Far enough that a tap or a scroll nudge cannot reach it. */
+/**
+ * Decides how a drag ends, and guarantees it ends somewhere.
+ *
+ * Either the strip flies off in the direction it was pushed and the session closes, or it springs
+ * back to rest. The reset is in a `finally` so that even a cancelled animation — a recomposition
+ * mid-flight, a new track arriving — cannot leave the strip parked at an arbitrary offset, which is
+ * what made it stick half-swiped.
+ */
+private suspend fun settle(
+    offset: Animatable<Offset, AnimationVector2D>,
+    size: IntSize,
+    thresholdPx: Float,
+    velocity: Velocity,
+    onClose: () -> Unit,
+) {
+    val current = offset.value
+    val horizontal = abs(current.x) >= thresholdPx || abs(velocity.x) >= CLOSE_VELOCITY
+    val vertical = current.y >= thresholdPx || velocity.y >= CLOSE_VELOCITY
+    // Whichever axis the finger committed to wins; a diagonal follows the larger displacement.
+    val closingSideways = horizontal && (!vertical || abs(current.x) >= current.y)
+
+    if (!horizontal && !vertical) {
+        offset.animateTo(Offset.Zero, SpringSpec(dampingRatio = Spring.DampingRatioMediumBouncy))
+        return
+    }
+
+    val target = if (closingSideways) {
+        val direction = if (current.x < 0f || velocity.x < 0f) -1f else 1f
+        Offset(direction * (size.width + thresholdPx), current.y)
+    } else {
+        Offset(current.x, size.height + thresholdPx)
+    }
+    try {
+        offset.animateTo(target, tween(EXIT_DURATION_MS))
+        onClose()
+    } finally {
+        offset.snapTo(Offset.Zero)
+    }
+}
+
 private val CLOSE_DISTANCE = 72.dp
+
+/** Below this the movement is a tap or a scroll, not a dismissal. */
+private val TOUCH_SLOP = 8.dp
 private val SPINNER_SIZE = 20.dp
 private val SPINNER_STROKE = 2.dp
 
 /** A flick counts even when it is short; pixels per second. */
 private const val CLOSE_VELOCITY = 1_000f
+private const val EXIT_DURATION_MS = 180

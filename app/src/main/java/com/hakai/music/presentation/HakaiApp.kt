@@ -1,5 +1,11 @@
 package com.hakai.music.presentation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -169,7 +175,15 @@ fun HakaiApp(
                     )
                 }
 
-                composable<NowPlayingRoute> {
+                // The full player enters from below and leaves the same way, so going back reads as
+                // the player being put down rather than as one screen swapped for another. The
+                // strip's own entrance is timed to meet it (see the chrome below).
+                composable<NowPlayingRoute>(
+                    enterTransition = { slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } },
+                    exitTransition = { slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } },
+                    popEnterTransition = { slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } },
+                    popExitTransition = { slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } },
+                ) {
                     NowPlayingScreen(
                         onBack = navController::popBackStack,
                         onOpenQueue = { navController.navigate(QueueRoute) },
@@ -200,10 +214,21 @@ fun HakaiApp(
                 }
             }
 
-            if (showBottomBar || showMiniPlayer) {
+            // The chrome lives outside the NavHost, so navigation flips its visibility the instant
+            // back is pressed — while the full player is still on screen sliding away. Delaying its
+            // entrance by exactly one transition is what stops the bottom bar from appearing
+            // underneath a player that has not started moving yet.
+            AnimatedVisibility(
+                visible = showBottomBar || showMiniPlayer,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(
+                    tween(PLAYER_TRANSITION_MS, delayMillis = PLAYER_TRANSITION_MS),
+                ) { it } + fadeIn(tween(PLAYER_TRANSITION_MS, delayMillis = PLAYER_TRANSITION_MS)),
+                // Leaving is not delayed: the opening player slides up over the top of it anyway.
+                exit = fadeOut(tween(CHROME_EXIT_MS)),
+            ) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         // The window is edge-to-edge, so the IME does not resize it. Padding by the
                         // union of the two insets is what lifts the strip and the pill above an
                         // open keyboard instead of leaving them buried underneath it.
@@ -211,7 +236,13 @@ fun HakaiApp(
                         .padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.sm),
                 ) {
-                    if (showMiniPlayer) {
+                    // Inside the chrome, the strip has its own entrance and exit: closing playback
+                    // takes it away while the bar stays put.
+                    AnimatedVisibility(
+                        visible = showMiniPlayer,
+                        enter = slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } + fadeIn(),
+                        exit = slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } + fadeOut(),
+                    ) {
                         MiniPlayerHost(
                             viewModel = playbackViewModel,
                             onExpand = ::openNowPlaying,
@@ -280,6 +311,12 @@ private fun shellPadding(showBottomBar: Boolean, showMiniPlayer: Boolean): Paddi
     )
     }
 }
+
+/** One duration for the whole minimize, so the two halves of it stay in step. */
+private const val PLAYER_TRANSITION_MS = 260
+
+/** The chrome gets out of the way quickly; the opening player covers it either way. */
+private const val CHROME_EXIT_MS = 90
 
 private fun NavDestination.hierarchyHasRoute(destination: TopLevelDestination): Boolean =
     hierarchy.any { node ->
