@@ -1,0 +1,176 @@
+package com.hakai.music.source.youtube
+
+import com.hakai.music.core.error.AppError
+import com.hakai.music.core.error.AppException
+import com.hakai.music.domain.model.Download
+import com.hakai.music.domain.model.DownloadStatus
+import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.repository.DownloadRepository
+import com.hakai.music.source.api.ResolvePurpose
+import com.hakai.music.source.api.ResolvedStream
+import com.hakai.music.source.api.StreamResolver
+import java.io.IOException
+import javax.inject.Provider
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** Robolectric, because every fallback path this exercises writes a PlaybackTrace line. */
+@RunWith(RobolectricTestRunner::class)
+class StreamResolverChainTest {
+
+    private class FakeResolver(
+        private val result: ResolvedStream? = null,
+        private val failure: Throwable? = null,
+    ) : StreamResolver {
+        var calls = 0
+            private set
+
+        override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
+            calls++
+            failure?.let { throw it }
+            return requireNotNull(result)
+        }
+    }
+
+    private fun stream(url: String) = ResolvedStream(
+        url = url,
+        mimeType = "audio/mp4",
+        itag = 140,
+        contentLength = 1L,
+        bitrate = 1,
+        expiresAtMillis = null,
+        requiresProxyHeaders = emptyMap(),
+    )
+
+    // --- FallbackStreamResolver -------------------------------------------------------------
+
+    @Test
+    fun `the page resolver is never asked when the direct one succeeds`() = runTest {
+        val direct = FakeResolver(stream("https://direct"))
+        val page = FakeResolver(stream("https://page"))
+
+        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://direct", resolved.url)
+        assertEquals(0, page.calls)
+    }
+
+    @Test
+    fun `an app failure in the direct resolver falls through to the page`() = runTest {
+        val direct = FakeResolver(failure = AppException(AppError.PlaybackUnavailable))
+        val page = FakeResolver(stream("https://page"))
+
+        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://page", resolved.url)
+        assertEquals(1, page.calls)
+    }
+
+    @Test
+    fun `a transport failure in the direct resolver falls through to the page`() = runTest {
+        val direct = FakeResolver(failure = IOException("offline"))
+        val page = FakeResolver(stream("https://page"))
+
+        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://page", resolved.url)
+    }
+
+    @Test
+    fun `a page failure is what the caller sees when both fail`() = runTest {
+        val direct = FakeResolver(failure = AppException(AppError.PlaybackUnavailable))
+        val page = FakeResolver(failure = AppException(AppError.ResolverBroken))
+
+        val thrown = runCatching {
+            FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+        }.exceptionOrNull()
+
+        assertEquals(AppError.ResolverBroken, (thrown as AppException).error)
+    }
+
+    // --- OfflineFirstStreamResolver ---------------------------------------------------------
+
+    private class FakeDownloads(private val download: Download?) : DownloadRepository {
+        override fun observeDownloads(): Flow<List<Download>> = flowOf(listOfNotNull(download))
+        override fun observeDownload(trackId: String): Flow<Download?> = flowOf(download)
+        override suspend fun enqueue(track: Track) = Unit
+        override suspend fun pause(trackId: String) = Unit
+        override suspend fun resume(trackId: String) = Unit
+        override suspend fun cancel(trackId: String) = Unit
+        override suspend fun retry(trackId: String) = Unit
+        override suspend fun delete(trackId: String) = Unit
+        override suspend fun recoverInterrupted() = Unit
+    }
+
+    private fun download(status: DownloadStatus, fileUri: String?) = Download(
+        trackId = ID,
+        title = "t",
+        artist = null,
+        thumbnailUrl = null,
+        status = status,
+        downloadedBytes = 1L,
+        totalBytes = 1L,
+        fileUri = fileUri,
+        mimeType = "audio/mp4",
+        failureReason = null,
+        updatedAt = 0L,
+    )
+
+    private fun offlineFirst(download: Download?, network: StreamResolver) =
+        OfflineFirstStreamResolver(Provider { FakeDownloads(download) }, network)
+
+    @Test
+    fun `a completed download plays from disk without touching the network`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, "file:/music/a.m4a"), network)
+            .resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("file:/music/a.m4a", resolved.url)
+        assertEquals(0, network.calls)
+        // A local file must never be evicted mid-playback for being stale.
+        assertFalse(resolved.isExpired(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `an unfinished download still resolves over the network`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.RUNNING, null), network)
+            .resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://network", resolved.url)
+    }
+
+    @Test
+    fun `a completed download with no file on record resolves over the network`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, null), network)
+            .resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://network", resolved.url)
+    }
+
+    @Test
+    fun `a download never resolves to the file it is trying to replace`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, "file:/music/a.m4a"), network)
+            .resolve(ID, ResolvePurpose.DOWNLOAD)
+
+        assertEquals("https://network", resolved.url)
+        assertTrue(network.calls == 1)
+    }
+
+    private companion object {
+        const val ID = "dQw4w9WgXcQ"
+    }
+}

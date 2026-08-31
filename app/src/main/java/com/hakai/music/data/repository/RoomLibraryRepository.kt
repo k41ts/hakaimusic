@@ -3,26 +3,33 @@ package com.hakai.music.data.repository
 import com.hakai.music.core.util.Clock
 import com.hakai.music.data.local.dao.FavoriteDao
 import com.hakai.music.data.local.dao.HistoryDao
+import com.hakai.music.data.local.dao.ListeningEventDao
 import com.hakai.music.data.local.dao.PlaylistDao
 import com.hakai.music.data.local.dao.PlaylistSummaryRow
 import com.hakai.music.data.local.dao.QueueDao
+import com.hakai.music.data.local.dao.SearchHistoryDao
 import com.hakai.music.data.local.dao.SettingDao
 import com.hakai.music.data.local.dao.TrackDao
 import com.hakai.music.data.local.entity.FavoriteEntity
 import com.hakai.music.data.local.entity.HistoryEntity
+import com.hakai.music.data.local.entity.ListeningEventEntity
 import com.hakai.music.data.local.entity.PlaylistEntity
 import com.hakai.music.data.local.entity.PlaylistTrackEntity
 import com.hakai.music.data.local.entity.QueueEntity
 import com.hakai.music.data.local.entity.SettingEntity
 import com.hakai.music.data.mapper.toDomain
 import com.hakai.music.data.mapper.toEntity
+import com.hakai.music.data.mapper.toTrack
 import com.hakai.music.di.IoDispatcher
 import com.hakai.music.domain.model.HistoryEntry
+import com.hakai.music.domain.model.ListeningEvent
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueItem
 import com.hakai.music.domain.model.QueueSnapshot
 import com.hakai.music.domain.model.RepeatMode
+import com.hakai.music.domain.model.SearchHistoryEntry
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.ranking.TopDailyRanker
 import com.hakai.music.domain.repository.LibraryRepository
 import java.util.UUID
 import javax.inject.Inject
@@ -41,8 +48,10 @@ class RoomLibraryRepository @Inject constructor(
     private val trackDao: TrackDao,
     private val favoriteDao: FavoriteDao,
     private val historyDao: HistoryDao,
+    private val listeningEventDao: ListeningEventDao,
     private val playlistDao: PlaylistDao,
     private val queueDao: QueueDao,
+    private val searchHistoryDao: SearchHistoryDao,
     private val settingDao: SettingDao,
     private val clock: Clock,
     private val json: Json,
@@ -80,6 +89,49 @@ class RoomLibraryRepository @Inject constructor(
     }
 
     override suspend fun clearHistory() = withContext(ioDispatcher) { historyDao.clear() }
+
+    override suspend fun recordListeningEvent(event: ListeningEvent) = withContext(ioDispatcher) {
+        listeningEventDao.insert(
+            ListeningEventEntity(
+                trackId = event.trackId,
+                startedAt = event.startedAtMillis,
+                playDurationMs = event.playDurationMs,
+                completed = event.completed,
+            ),
+        )
+        listeningEventDao.deleteBefore(clock.nowMillis() - EVENT_RETENTION_MS)
+    }
+
+    override fun observeTopDaily(limit: Int): Flow<List<Track>> =
+        listeningEventDao.observeSince(clock.nowMillis() - TopDailyRanker.WINDOW_MS)
+            .map { rows ->
+                TopDailyRanker.rank(
+                    events = rows.map {
+                        ListeningEvent(it.trackId, it.startedAt, it.playDurationMs, it.completed)
+                    },
+                    tracks = rows.associate { it.trackId to it.toTrack() },
+                    nowMillis = clock.nowMillis(),
+                    limit = limit,
+                )
+            }
+            .flowOn(ioDispatcher)
+
+    override fun observeSearchHistory(limit: Int): Flow<List<SearchHistoryEntry>> =
+        searchHistoryDao.observeRecent(limit)
+            .map { rows -> rows.map { SearchHistoryEntry(it.id, it.query, it.searchedAt) } }
+            .flowOn(ioDispatcher)
+
+    override suspend fun recordSearch(query: String) = withContext(ioDispatcher) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext
+        searchHistoryDao.record(trimmed, clock.nowMillis(), SEARCH_HISTORY_LIMIT)
+    }
+
+    override suspend fun deleteSearch(id: Long) = withContext(ioDispatcher) {
+        searchHistoryDao.delete(id)
+    }
+
+    override suspend fun clearSearchHistory() = withContext(ioDispatcher) { searchHistoryDao.clear() }
 
     override fun observePlaylists(): Flow<List<Playlist>> =
         playlistDao.observePlaylistSummaries()
@@ -213,5 +265,9 @@ class RoomLibraryRepository @Inject constructor(
 
     private companion object {
         const val KEY_QUEUE_CURSOR = "queue_cursor"
+        const val SEARCH_HISTORY_LIMIT = 200
+
+        /** Two ranking windows of log. Older events can no longer influence any score. */
+        const val EVENT_RETENTION_MS = TopDailyRanker.WINDOW_MS * 2
     }
 }

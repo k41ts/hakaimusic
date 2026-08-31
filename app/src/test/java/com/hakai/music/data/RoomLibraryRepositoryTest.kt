@@ -56,8 +56,10 @@ class RoomLibraryRepositoryTest {
             trackDao = database.trackDao(),
             favoriteDao = database.favoriteDao(),
             historyDao = database.historyDao(),
+            listeningEventDao = database.listeningEventDao(),
             playlistDao = database.playlistDao(),
             queueDao = database.queueDao(),
+            searchHistoryDao = database.searchHistoryDao(),
             settingDao = database.settingDao(),
             clock = FixedClock(),
             json = Json,
@@ -89,6 +91,61 @@ class RoomLibraryRepositoryTest {
         assertEquals(1, history.size)
         assertEquals(2, history.single().playCount)
         assertEquals(20L, history.single().playedAt)
+    }
+
+    @Test
+    fun `search history lists the newest query first`() = runTest {
+        repository.recordSearch("lofi")
+        repository.recordSearch("jazz")
+        assertEquals(
+            listOf("jazz", "lofi"),
+            repository.observeSearchHistory(10).first().map { it.query },
+        )
+    }
+
+    @Test
+    fun `re-searching promotes the existing row instead of duplicating it`() = runTest {
+        repository.recordSearch("lofi")
+        repository.recordSearch("jazz")
+        repository.recordSearch("  LoFi  ")
+
+        val recent = repository.observeSearchHistory(10).first()
+        assertEquals(2, recent.size)
+        // Stored as typed on the most recent submission, not as first seen.
+        assertEquals(listOf("LoFi", "jazz"), recent.map { it.query })
+    }
+
+    @Test
+    fun `a blank query is not recorded`() = runTest {
+        repository.recordSearch("   ")
+        assertTrue(repository.observeSearchHistory(10).first().isEmpty())
+    }
+
+    @Test
+    fun `search history is capped at its limit and drops the oldest`() = runTest {
+        repeat(205) { repository.recordSearch("query $it") }
+        val recent = repository.observeSearchHistory(1_000).first()
+        assertEquals(200, recent.size)
+        assertEquals("query 204", recent.first().query)
+        assertEquals("query 5", recent.last().query)
+    }
+
+    @Test
+    fun `a single search entry can be deleted`() = runTest {
+        repository.recordSearch("lofi")
+        repository.recordSearch("jazz")
+        val target = repository.observeSearchHistory(10).first().single { it.query == "lofi" }
+
+        repository.deleteSearch(target.id)
+        assertEquals(listOf("jazz"), repository.observeSearchHistory(10).first().map { it.query })
+    }
+
+    @Test
+    fun `clearing search history removes every entry`() = runTest {
+        repository.recordSearch("lofi")
+        repository.recordSearch("jazz")
+        repository.clearSearchHistory()
+        assertTrue(repository.observeSearchHistory(10).first().isEmpty())
     }
 
     @Test

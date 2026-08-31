@@ -36,6 +36,9 @@ class FakeMediaSource(
         return matches.pageFrom(continuation)
     }
 
+    override suspend fun suggestions(query: String): List<String> =
+        catalogue.map { it.title }.filter { it.contains(query, ignoreCase = true) }.distinct()
+
     override suspend fun getTrack(id: String): Track? {
         delay(latencyMs)
         return catalogue.firstOrNull { it.id == id }

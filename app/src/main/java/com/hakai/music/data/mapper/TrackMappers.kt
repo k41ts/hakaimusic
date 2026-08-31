@@ -1,6 +1,7 @@
 package com.hakai.music.data.mapper
 
 import com.hakai.music.data.local.dao.HistoryRow
+import com.hakai.music.data.local.dao.ListeningEventRow
 import com.hakai.music.data.local.entity.DownloadEntity
 import com.hakai.music.data.local.entity.TrackEntity
 import com.hakai.music.domain.model.Download
@@ -44,6 +45,17 @@ fun HistoryRow.toDomain(): HistoryEntry = HistoryEntry(
     ),
     playedAt = playedAt,
     playCount = playCount,
+)
+
+fun ListeningEventRow.toTrack(): Track = Track(
+    id = trackId,
+    title = title,
+    artist = artist,
+    channelId = channelId,
+    thumbnailUrl = thumbnailUrl,
+    durationMs = durationMs,
+    source = source.toTrackSource(),
+    addedAt = addedAt,
 )
 
 fun DownloadEntity.toDomain(track: Track?): Download = Download(

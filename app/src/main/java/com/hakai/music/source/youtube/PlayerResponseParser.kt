@@ -36,10 +36,13 @@ object PlayerResponseParser {
 
         return when (code.uppercase()) {
             "OK" -> null
-            "LOGIN_REQUIRED" -> if ("age" in reason || "sign in to confirm" in reason) {
-                AppError.AgeRestricted
-            } else {
-                AppError.PlaybackUnavailable
+            // "Sign in to confirm you're not a bot" is attestation, not age gating. Calling it an
+            // age restriction tells the user something false about their own account, and it hides
+            // the real reason: a client that cannot mint a PoToken was refused.
+            "LOGIN_REQUIRED" -> when {
+                "bot" in reason -> AppError.PlaybackUnavailable
+                "age" in reason || "sign in to confirm" in reason -> AppError.AgeRestricted
+                else -> AppError.PlaybackUnavailable
             }
 
             "AGE_VERIFICATION_REQUIRED", "AGE_CHECK_REQUIRED" -> AppError.AgeRestricted
@@ -98,8 +101,20 @@ object PlayerResponseParser {
         }
     }
 
-    fun isLive(response: JsonObject): Boolean =
-        response["videoDetails"]?.jsonObject?.get("isLiveContent")?.jsonPrimitive?.booleanOrNull == true
+    /**
+     * Whether this response describes something with no finite file to hand ExoPlayer or a download.
+     *
+     * `isLiveContent` alone is not that signal: it stays true forever on anything that was once a
+     * premiere or a stream, which is most of a music catalogue. Treating it as authoritative threw
+     * away perfectly downloadable responses before their formats were even read. Only a stream that
+     * is live *now*, or one that offers nothing playable, is genuinely live for our purposes.
+     */
+    fun isLive(response: JsonObject): Boolean {
+        val details = response["videoDetails"]?.jsonObject
+        if (details?.get("isLive")?.jsonPrimitive?.booleanOrNull == true) return true
+        val wasLive = details?.get("isLiveContent")?.jsonPrimitive?.booleanOrNull == true
+        return wasLive && formats(response).isEmpty()
+    }
 }
 
 /** `jsonPrimitive.content` throws on a JSON null; this keeps parsing total. */

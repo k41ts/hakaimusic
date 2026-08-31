@@ -1,6 +1,7 @@
 package com.hakai.music.playback.engines
 
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
@@ -8,12 +9,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.logging.PlaybackTrace
 import com.hakai.music.playback.bridge.BridgeCommand
 import com.hakai.music.playback.bridge.BridgeEvent
 import com.hakai.music.playback.bridge.BridgeState
 import com.hakai.music.playback.bridge.YouTubeWebViewHost
 import com.hakai.music.playback.toTrack
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.launch
@@ -44,6 +47,9 @@ class WebViewPlaybackEngine(
         val positionMs: Long = 0L,
         val durationMs: Long = C_TIME_UNSET,
         val speed: Float = 1f,
+        val repeatMode: Int = Player.REPEAT_MODE_OFF,
+        val shuffleEnabled: Boolean = false,
+        val playerError: PlaybackException? = null,
     )
 
     private var engineState = EngineState()
@@ -75,14 +81,25 @@ class WebViewPlaybackEngine(
                 .build()
         }
 
+        // An empty playlist is only a legal state while idle or ended, and the page keeps reporting
+        // for a moment after the queue is emptied. Deriving it here rather than trusting the last
+        // event is what stops a late READY from throwing on a queue that no longer exists.
+        val playbackState = if (playlist.isEmpty()) Player.STATE_IDLE else engineState.playbackState
+
         return State.Builder()
             .setAvailableCommands(COMMANDS)
             .setPlaylist(playlist)
-            .setCurrentMediaItemIndex(engineState.index)
-            .setPlayWhenReady(engineState.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setPlaybackState(engineState.playbackState)
+            .setCurrentMediaItemIndex(if (playlist.isEmpty()) 0 else engineState.index)
+            .setPlayWhenReady(
+                engineState.playWhenReady && playlist.isNotEmpty(),
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            .setPlaybackState(playbackState)
+            .setPlayerError(engineState.playerError)
             .setContentPositionMs(engineState.positionMs)
             .setPlaybackParameters(androidx.media3.common.PlaybackParameters(engineState.speed))
+            .setRepeatMode(engineState.repeatMode)
+            .setShuffleModeEnabled(engineState.shuffleEnabled)
             .build()
     }
 
@@ -102,7 +119,60 @@ class WebViewPlaybackEngine(
         return loadCurrent(startPositionMs)
     }
 
+    /**
+     * The other half of [Player.COMMAND_CHANGE_MEDIA_ITEMS]. Adding never disturbs what is
+     * playing, so the only thing to keep straight is the current index when items land in front
+     * of it.
+     */
+    override fun handleAddMediaItems(
+        index: Int,
+        mediaItems: MutableList<MediaItem>,
+    ): ListenableFuture<*> {
+        val at = index.coerceIn(0, engineState.items.size)
+        val combined = engineState.items.toMutableList().apply { addAll(at, mediaItems) }.toList()
+        val shifted = if (at <= engineState.index) engineState.index + mediaItems.size else engineState.index
+        engineState = engineState.copy(items = combined, index = shifted)
+        invalidateState()
+        return Futures.immediateVoidFuture()
+    }
+
+    /**
+     * Removing items is part of [Player.COMMAND_CHANGE_MEDIA_ITEMS], which this engine advertises.
+     * Leaving it unimplemented meant [Player.clearMediaItems] — how the queue is emptied and how
+     * closing playback ends the session — threw `Missing implementation to handle
+     * COMMAND_CHANGE_MEDIA_ITEMS` and took the process with it whenever the WebView engine was the
+     * active one.
+     */
+    override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
+        val remaining = engineState.items.toMutableList()
+            .apply { subList(fromIndex, toIndex).clear() }
+            .toList()
+        if (remaining.isEmpty()) {
+            engineState = EngineState(repeatMode = engineState.repeatMode, shuffleEnabled = engineState.shuffleEnabled)
+            invalidateState()
+            return send(BridgeCommand.Stop(host.currentSessionId))
+        }
+        // Removing what came before the current item shifts it; removing the item itself lands on
+        // whatever moved into its place.
+        val currentRemoved = engineState.index in fromIndex until toIndex
+        val removedBefore = (fromIndex until toIndex).count { it < engineState.index }
+        val next = (engineState.index - removedBefore).coerceIn(0, remaining.lastIndex)
+        engineState = engineState.copy(items = remaining, index = next)
+        if (!currentRemoved) {
+            invalidateState()
+            return Futures.immediateVoidFuture()
+        }
+        engineState = engineState.copy(
+            positionMs = 0L,
+            durationMs = C_TIME_UNSET,
+            playbackState = Player.STATE_BUFFERING,
+        )
+        invalidateState()
+        return loadCurrent(0L)
+    }
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        PlaybackTrace.log(PlaybackTrace.Stage.EXO_STATE, currentVideoId(), "webview setPlayWhenReady=$playWhenReady")
         engineState = engineState.copy(playWhenReady = playWhenReady)
         return send(BridgeCommand.SetPlayWhenReady(host.currentSessionId, playWhenReady))
     }
@@ -126,6 +196,16 @@ class WebViewPlaybackEngine(
             engineState = engineState.copy(positionMs = position)
             send(BridgeCommand.SeekTo(host.currentSessionId, position / 1000.0))
         }
+    }
+
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        engineState = engineState.copy(repeatMode = repeatMode)
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        engineState = engineState.copy(shuffleEnabled = shuffleModeEnabled)
+        return Futures.immediateVoidFuture()
     }
 
     override fun handleSetPlaybackParameters(
@@ -159,6 +239,15 @@ class WebViewPlaybackEngine(
             }
 
             is BridgeEvent.StateChanged -> {
+                PlaybackTrace.log(
+                    PlaybackTrace.Stage.EXO_STATE,
+                    event.videoId,
+                    "webview state=${event.state} playing=${event.playing}",
+                )
+                if (event.state == BridgeState.ENDED) {
+                    advanceAfterEnd()
+                    return
+                }
                 engineState = engineState.copy(
                     playbackState = when (event.state) {
                         BridgeState.BUFFERING -> Player.STATE_BUFFERING
@@ -172,7 +261,15 @@ class WebViewPlaybackEngine(
 
             is BridgeEvent.Failed -> {
                 HakaiLog.warn(LogArea.WEBVIEW, "engine reported failure at ${event.where}")
-                engineState = engineState.copy(playbackState = Player.STATE_IDLE)
+                engineState = engineState.copy(
+                    playbackState = Player.STATE_IDLE,
+                    playWhenReady = false,
+                    playerError = PlaybackException(
+                        "page player failed at ${event.where}",
+                        null,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    ),
+                )
             }
 
             is BridgeEvent.Connected, is BridgeEvent.PlayerResponse -> return
@@ -180,12 +277,80 @@ class WebViewPlaybackEngine(
         invalidateState()
     }
 
+    /**
+     * Decides what plays next when the page reports the track finished.
+     *
+     * [SimpleBasePlayer] does not advance a playlist on its own — an ExoPlayer timeline does that
+     * internally, and this engine has no timeline of its own. Without this the queue simply stopped
+     * on the first track whenever the WebView engine was active, and repeat had nothing to repeat.
+     */
+    private fun advanceAfterEnd() {
+        val lastIndex = engineState.items.lastIndex
+        if (lastIndex < 0) return
+
+        val next = when {
+            engineState.repeatMode == Player.REPEAT_MODE_ONE -> engineState.index
+            engineState.index < lastIndex -> engineState.index + 1
+            engineState.repeatMode == Player.REPEAT_MODE_ALL -> 0
+            else -> null
+        }
+
+        if (next == null) {
+            engineState = engineState.copy(playbackState = Player.STATE_ENDED)
+            invalidateState()
+            return
+        }
+
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.EXO_STATE,
+            currentVideoId(),
+            "webview advance from=${engineState.index} to=$next repeat=${engineState.repeatMode}",
+        )
+        engineState = engineState.copy(
+            index = next,
+            positionMs = 0L,
+            durationMs = C_TIME_UNSET,
+            playbackState = Player.STATE_BUFFERING,
+            // Reaching the end of a track is not a reason to stop wanting audio.
+            playWhenReady = true,
+        )
+        invalidateState()
+        loadCurrent(0L)
+    }
+
     private fun currentVideoId(): String? =
         engineState.items.getOrNull(engineState.index)?.toTrack()?.id
 
     private fun loadCurrent(startPositionMs: Long): ListenableFuture<*> {
-        val videoId = currentVideoId() ?: return Futures.immediateVoidFuture()
+        val videoId = currentVideoId()
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.EXO_STATE,
+            videoId,
+            "webview loadCurrent start=$startPositionMs playWhenReady=${engineState.playWhenReady} " +
+                "items=${engineState.items.size}",
+        )
+        if (videoId == null) return Futures.immediateVoidFuture()
+        // A new attempt clears the last one's verdict; leaving it set would keep the player in a
+        // failed state it has already moved on from.
+        if (engineState.playerError != null) {
+            engineState = engineState.copy(playerError = null)
+            invalidateState()
+        }
         scope.launch {
+            try {
+                startAndLoad(videoId, startPositionMs)
+            } catch (cancellation: CancellationException) {
+                // A timeout waiting for the bridge arrives as a cancellation, and swallowing it is
+                // what left the player sitting silently in BUFFERING with nothing on its way.
+                reportLoadFailure(videoId, cancellation)
+            } catch (failure: Exception) {
+                reportLoadFailure(videoId, failure)
+            }
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    private suspend fun startAndLoad(videoId: String, startPositionMs: Long) {
             host.ensureStarted(videoId)
             host.send(
                 BridgeCommand.Batch(
@@ -197,13 +362,35 @@ class WebViewPlaybackEngine(
                             startSeconds = startPositionMs / 1000.0,
                             playWhenReady = engineState.playWhenReady,
                         ),
+                        // The resolver mutes the page to harvest metadata silently; playing through
+                        // the same page has to undo that or the fallback engine is silent too.
+                        BridgeCommand.SetVolume(host.currentSessionId, 1f),
                         BridgeCommand.SetSpeed(host.currentSessionId, engineState.speed),
                     ),
                 ),
             )
             preloadNext()
-        }
-        return Futures.immediateVoidFuture()
+    }
+
+    /**
+     * Turns a load that never happened into a real player error.
+     *
+     * This engine is the last resort: there is nothing further to fall back to, so the only useful
+     * thing left is to say so. Reporting it is what lets the UI show a failure instead of a
+     * spinner that never resolves.
+     */
+    private fun reportLoadFailure(videoId: String, cause: Throwable) {
+        PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, videoId, "webview load failed", cause)
+        engineState = engineState.copy(
+            playbackState = Player.STATE_IDLE,
+            playWhenReady = false,
+            playerError = PlaybackException(
+                "WebView engine could not start playback",
+                cause,
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            ),
+        )
+        invalidateState()
     }
 
     /** Warming the next item is what keeps a skip from paying the full page-load cost again. */
@@ -232,6 +419,8 @@ class WebViewPlaybackEngine(
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_MEDIA_ITEM,
                 Player.COMMAND_SET_SPEED_AND_PITCH,
+                Player.COMMAND_SET_REPEAT_MODE,
+                Player.COMMAND_SET_SHUFFLE_MODE,
                 Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_GET_TIMELINE,
                 Player.COMMAND_GET_METADATA,

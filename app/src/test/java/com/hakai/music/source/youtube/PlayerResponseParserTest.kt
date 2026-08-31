@@ -29,6 +29,15 @@ class PlayerResponseParserTest {
     }
 
     @Test
+    fun `a bot check is not reported as an age restriction`() {
+        val response = parse(
+            """{"playabilityStatus":{"status":"LOGIN_REQUIRED",
+               "reason":"Sign in to confirm you're not a bot"}}""",
+        )
+        assertEquals(AppError.PlaybackUnavailable, PlayerResponseParser.playabilityError(response))
+    }
+
+    @Test
     fun `a sign in prompt about age maps to age restricted`() {
         val response = parse(
             """{"playabilityStatus":{"status":"LOGIN_REQUIRED",

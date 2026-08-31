@@ -11,6 +11,9 @@ import com.hakai.music.domain.repository.PlaybackController
 import com.hakai.music.playback.MediaControllerPlaybackController
 import com.hakai.music.source.api.MediaSource
 import com.hakai.music.source.api.StreamResolver
+import com.hakai.music.source.youtube.DirectStreamResolver
+import com.hakai.music.source.youtube.FallbackStreamResolver
+import com.hakai.music.source.youtube.OfflineFirstStreamResolver
 import com.hakai.music.source.youtube.WebViewStreamResolver
 import com.hakai.music.source.youtube.YoutubeMediaSource
 import dagger.Binds
@@ -34,7 +37,22 @@ abstract class AppBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindStreamResolver(impl: WebViewStreamResolver): StreamResolver
+    abstract fun bindStreamResolver(impl: OfflineFirstStreamResolver): StreamResolver
+
+    @Binds
+    @Singleton
+    @DirectResolver
+    abstract fun bindDirectResolver(impl: DirectStreamResolver): StreamResolver
+
+    @Binds
+    @Singleton
+    @PageResolver
+    abstract fun bindPageResolver(impl: WebViewStreamResolver): StreamResolver
+
+    @Binds
+    @Singleton
+    @NetworkResolver
+    abstract fun bindNetworkResolver(impl: FallbackStreamResolver): StreamResolver
 
     @Binds
     @Singleton

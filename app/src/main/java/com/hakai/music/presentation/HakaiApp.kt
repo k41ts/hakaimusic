@@ -5,15 +5,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
@@ -58,15 +64,35 @@ fun HakaiApp(
 ) {
     val navController = rememberNavController()
     val playbackViewModel: PlaybackViewModel = hiltViewModel()
-    val playbackState by playbackViewModel.state.collectAsStateWithLifecycle()
+    // Deliberately the boolean and not the whole state: [PlaybackState] changes twice a second
+    // while playing, and reading it here recomposed this function — and with it the NavHost and
+    // every song row on screen — on every tick.
+    val hasTrack by playbackViewModel.hasTrack.collectAsStateWithLifecycle()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val selected = TopLevelDestination.entries.firstOrNull { destination ->
         currentDestination?.hierarchyHasRoute(destination) == true
     }
-    // The player and the queue own the whole screen; the shell chrome would only be in the way.
-    val showChrome = selected != null
+    // The bottom bar belongs to the five tabs; a detail screen reached from one of them is not a
+    // tab and must not light one up.
+    val showBottomBar = selected != null
+
+    // The player and the queue are the full player; a strip in front of them is noise.
+    val isFullPlayerRoute = currentDestination?.hierarchy?.any { node ->
+        node.hasRoute(NowPlayingRoute::class) || node.hasRoute(QueueRoute::class)
+    } == true
+
+    /**
+     * Driven by the session, not by whichever screen happened to start playback — which is what
+     * lets the strip survive moving between tabs and appear for a track started from a playlist or
+     * a search result just as it does for one started from Home.
+     */
+    val showMiniPlayer = hasTrack && !isFullPlayerRoute
+
+    fun openNowPlaying() {
+        navController.navigate(NowPlayingRoute)
+    }
 
     LaunchedEffect(deepLink) {
         when (deepLink) {
@@ -95,7 +121,7 @@ fun HakaiApp(
             ) {
                 composable<HomeRoute> {
                     HomeScreen(
-                        contentPadding = shellPadding(showChrome, playbackState.track != null),
+                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                         onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         onSeeAllClick = { navController.navigate(LibraryRoute) },
                         onSearchClick = { navController.navigate(SearchRoute) },
@@ -104,7 +130,7 @@ fun HakaiApp(
 
                 composable<SearchRoute> {
                     SearchScreen(
-                        contentPadding = shellPadding(showChrome, playbackState.track != null),
+                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                         onSubmit = { query, filter -> navController.navigate(SearchResultsRoute(query, filter.name)) },
                     )
                 }
@@ -124,7 +150,7 @@ fun HakaiApp(
 
                 composable<LibraryRoute> {
                     LibraryScreen(
-                        contentPadding = shellPadding(showChrome, playbackState.track != null),
+                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                         onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = true)) },
                     )
@@ -132,14 +158,14 @@ fun HakaiApp(
 
                 composable<DownloadsRoute> {
                     DownloadsScreen(
-                        contentPadding = shellPadding(showChrome, playbackState.track != null),
+                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                         onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                     )
                 }
 
                 composable<SettingsRoute> {
                     SettingsScreen(
-                        contentPadding = shellPadding(showChrome, playbackState.track != null),
+                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                     )
                 }
 
@@ -174,52 +200,85 @@ fun HakaiApp(
                 }
             }
 
-            if (showChrome) {
+            if (showBottomBar || showMiniPlayer) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
+                        // The window is edge-to-edge, so the IME does not resize it. Padding by the
+                        // union of the two insets is what lifts the strip and the pill above an
+                        // open keyboard instead of leaving them buried underneath it.
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                         .padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.sm),
                 ) {
-                    MiniPlayer(
-                        state = playbackState,
-                        onExpand = { navController.navigate(NowPlayingRoute) },
-                        onTogglePlayPause = playbackViewModel::togglePlayPause,
-                        onNext = playbackViewModel::next,
-                    )
-                    HakaiBottomBar(
-                        destinations = TopLevelDestination.entries,
-                        selected = selected,
-                        onSelect = { destination ->
-                            navController.navigate(destination.route) {
-                                popUpTo(HomeRoute) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                    )
+                    if (showMiniPlayer) {
+                        MiniPlayerHost(
+                            viewModel = playbackViewModel,
+                            onExpand = ::openNowPlaying,
+                        )
+                    }
+                    if (showBottomBar) {
+                        HakaiBottomBar(
+                            destinations = TopLevelDestination.entries,
+                            selected = selected,
+                            onSelect = { destination ->
+                                // Home is the graph's start destination, so every other tab's back
+                                // stack is saved *under* it. Navigating to Home with restoreState
+                                // therefore restored the very tab the user was trying to leave,
+                                // and the Home button looked dead. Popping back to it says the
+                                // same thing without the aliasing.
+                                if (destination == TopLevelDestination.HOME) {
+                                    navController.popBackStack(HomeRoute, inclusive = false)
+                                } else {
+                                    navController.navigate(destination.route) {
+                                        popUpTo(HomeRoute) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/**
+ * The strip is the only thing that needs the moving parts of playback, so it is the only thing that
+ * reads them. Collecting here rather than in [HakaiApp] keeps each position tick inside this
+ * composable instead of invalidating the whole shell.
+ */
+@Composable
+private fun MiniPlayerHost(viewModel: PlaybackViewModel, onExpand: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    MiniPlayer(
+        state = state,
+        onExpand = onExpand,
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onNext = viewModel::next,
+        onClose = viewModel::closePlayback,
+    )
+}
+
 /** Bottom inset so list content is not hidden behind the floating chrome. */
 @Composable
-private fun shellPadding(showChrome: Boolean, hasMiniPlayer: Boolean): PaddingValues {
+private fun shellPadding(showBottomBar: Boolean, showMiniPlayer: Boolean): PaddingValues {
     val spacing = HakaiTheme.spacing
-    val bottom = when {
-        !showChrome -> spacing.lg
-        hasMiniPlayer -> spacing.xxl * 4
-        else -> spacing.xxl * 2 + spacing.md
-    }
-    return PaddingValues(
+    // Memoised so the screens keep receiving the same instance. A fresh PaddingValues on every
+    // recomposition is a changed parameter, which is enough to recompose an entire list.
+    return remember(spacing, showBottomBar, showMiniPlayer) {
+    val bar = if (showBottomBar) spacing.xxl * 2 + spacing.md else 0.dp
+    val strip = if (showMiniPlayer) spacing.xxl * 2 else 0.dp
+    val bottom = (bar + strip).takeIf { it > 0.dp } ?: spacing.lg
+    PaddingValues(
         start = spacing.screenPadding,
         end = spacing.screenPadding,
         top = spacing.lg,
         bottom = bottom,
     )
+    }
 }
 
 private fun NavDestination.hierarchyHasRoute(destination: TopLevelDestination): Boolean =

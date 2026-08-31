@@ -7,6 +7,7 @@ import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.di.IoDispatcher
 import java.io.IOException
+import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,7 +16,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,7 +27,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * Minimal InnerTube transport for the WEB client.
+ * Minimal InnerTube transport. Discovery speaks as the WEB client; streaming speaks as ANDROID_VR.
  *
  * The API key and client version are scraped from a live YouTube page rather than hardcoded. The
  * reference app does the same, and for the same reason: a pinned client version goes stale and
@@ -83,14 +87,77 @@ class InnerTubeClient @Inject constructor(
             },
         )
 
+    /**
+     * Player response for streaming, asked for as one of the [StreamingClient] identities.
+     *
+     * The WEB client answers with `signatureCipher` on every format and no `url`, which leaves
+     * nothing for ExoPlayer to open and nothing for a download to write. The clients here answer
+     * with plain `url` fields, so one response serves both pipelines without a cipher
+     * implementation that would go stale on YouTube's schedule.
+     *
+     * Which identity works is not stable: ANDROID_VR is now regularly refused with "Sign in to
+     * confirm you're not a bot", and IOS answers the same videos with plain urls. The caller walks
+     * the list rather than trusting any single one.
+     */
+    suspend fun playerForStreaming(videoId: String, client: StreamingClient): JsonObject =
+        post(
+            endpoint = "player",
+            continuation = null,
+            body = buildJsonObject {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            },
+            client = client.transport(),
+        )
+
+    /**
+     * Search suggestions, from YouTube's own autocomplete service.
+     *
+     * This is a different host from InnerTube and answers a bare JSON array rather than a renderer
+     * tree: `["panic at", ["panic at the disco", ...], ...]`. It needs no key and no client
+     * identity, so it stays a plain GET instead of going through [post].
+     */
+    suspend fun suggestions(query: String): List<String> = withContext(ioDispatcher) {
+        val url = "$SUGGEST_URL?client=firefox&ds=yt&hl=en&q=" + URLEncoder.encode(query, "UTF-8")
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw AppException(AppError.ResolverBroken)
+            val text = response.body.string()
+            val parsed = runCatching { json.parseToJsonElement(text).jsonArray }.getOrElse {
+                HakaiLog.warn(LogArea.SEARCH, "unparseable suggestion response")
+                throw AppException(AppError.ResolverBroken)
+            }
+            parsed.getOrNull(1)?.jsonArray.orEmpty().mapNotNull {
+                (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            }
+        }
+    }
+
+    private fun StreamingClient.transport(): Client = when (this) {
+        StreamingClient.ANDROID_VR -> Client.ANDROID_VR
+        StreamingClient.IOS -> Client.IOS
+    }
+
     private suspend fun post(
         endpoint: String,
         continuation: String?,
         body: JsonObject,
+        client: Client = Client.WEB,
     ): JsonObject = withContext(ioDispatcher) {
         val config = clientConfig()
+        // Only the WEB identity has a scraped version to track. The VR one is pinned on purpose:
+        // its usefulness here is tied to a version that still answers with plain urls.
+        val clientVersion = when (client) {
+            Client.WEB -> config.clientVersion
+            Client.ANDROID_VR -> ANDROID_VR_CLIENT_VERSION
+            Client.IOS -> IOS_CLIENT_VERSION
+        }
         val payload = buildJsonObject {
-            put("context", context(config.clientVersion))
+            put("context", context(client, clientVersion))
             body.forEach { (key, value) -> put(key, value) }
             if (continuation != null) put("continuation", continuation)
         }
@@ -99,10 +166,10 @@ class InnerTubeClient @Inject constructor(
             .url("$BASE_URL/$endpoint?prettyPrint=false")
             .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(JSON_MEDIA_TYPE))
             .header("X-Goog-Api-Key", config.apiKey)
-            .header("X-Youtube-Client-Name", WEB_CLIENT_NAME_ID)
-            .header("X-Youtube-Client-Version", config.clientVersion)
+            .header("X-Youtube-Client-Name", client.nameId)
+            .header("X-Youtube-Client-Version", clientVersion)
             .header("Origin", ORIGIN)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", client.userAgent)
             .header("Content-Type", "application/json")
             .build()
 
@@ -118,17 +185,53 @@ class InnerTubeClient @Inject constructor(
         }
     }
 
-    private fun context(clientVersion: String): JsonObject = buildJsonObject {
+    private fun context(client: Client, clientVersion: String): JsonObject = buildJsonObject {
         put(
             "client",
             buildJsonObject {
-                put("clientName", WEB_CLIENT_NAME)
+                put("clientName", client.clientName)
                 put("clientVersion", clientVersion)
                 put("hl", "en")
                 put("gl", "US")
-                put("platform", "DESKTOP")
+                when (client) {
+                    Client.WEB -> put("platform", "DESKTOP")
+                    // The VR client is answered with 400 unless it also describes the headset it
+                    // ships on, so these fields are part of the identity, not decoration.
+                    Client.ANDROID_VR -> {
+                        put("androidSdkVersion", ANDROID_VR_SDK_VERSION)
+                        put("deviceMake", ANDROID_VR_DEVICE_MAKE)
+                        put("deviceModel", ANDROID_VR_DEVICE_MODEL)
+                        put("osName", "Android")
+                        put("osVersion", ANDROID_VR_OS_VERSION)
+                    }
+                    // The iOS identity is likewise only answered when it describes a real handset.
+                    Client.IOS -> {
+                        put("deviceMake", IOS_DEVICE_MAKE)
+                        put("deviceModel", IOS_DEVICE_MODEL)
+                        put("osName", IOS_OS_NAME)
+                        put("osVersion", IOS_OS_VERSION)
+                    }
+                }
             },
         )
+    }
+
+    private enum class Client(val clientName: String, val nameId: String, val userAgent: String) {
+        WEB(WEB_CLIENT_NAME, WEB_CLIENT_NAME_ID, USER_AGENT),
+        ANDROID_VR(ANDROID_VR_CLIENT_NAME, ANDROID_VR_CLIENT_NAME_ID, ANDROID_VR_USER_AGENT),
+        IOS(IOS_CLIENT_NAME, IOS_CLIENT_NAME_ID, IOS_USER_AGENT),
+    }
+
+    /**
+     * The streaming identities [playerForStreaming] will speak as, in the order worth trying.
+     *
+     * [userAgent] is part of the result, not an implementation detail: a stream URL is minted for
+     * the client that asked for it and is answered with 403 when it is later fetched as anything
+     * else. Whoever opens the URL has to send this back.
+     */
+    enum class StreamingClient(val userAgent: String) {
+        ANDROID_VR(ANDROID_VR_USER_AGENT),
+        IOS(IOS_USER_AGENT),
     }
 
     private suspend fun clientConfig(): ClientConfig = configLock.withLock {
@@ -157,9 +260,31 @@ class InnerTubeClient @Inject constructor(
 
     private companion object {
         const val BASE_URL = "https://www.youtube.com/youtubei/v1"
+        const val SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
         const val ORIGIN = "https://www.youtube.com"
         const val WEB_CLIENT_NAME = "WEB"
         const val WEB_CLIENT_NAME_ID = "1"
+
+        const val ANDROID_VR_CLIENT_NAME = "ANDROID_VR"
+        const val ANDROID_VR_CLIENT_NAME_ID = "28"
+        const val ANDROID_VR_CLIENT_VERSION = "1.60.19"
+        const val ANDROID_VR_SDK_VERSION = 32
+        const val ANDROID_VR_DEVICE_MAKE = "Oculus"
+        const val ANDROID_VR_DEVICE_MODEL = "Quest 3"
+        const val ANDROID_VR_OS_VERSION = "12"
+        const val ANDROID_VR_USER_AGENT =
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; GB) gzip"
+
+        const val IOS_CLIENT_NAME = "IOS"
+        const val IOS_CLIENT_NAME_ID = "5"
+        const val IOS_CLIENT_VERSION = "20.10.4"
+        const val IOS_DEVICE_MAKE = "Apple"
+        const val IOS_DEVICE_MODEL = "iPhone16,2"
+        const val IOS_OS_NAME = "iPhone"
+        const val IOS_OS_VERSION = "18.3.2.22D82"
+        const val IOS_USER_AGENT =
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"

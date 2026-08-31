@@ -1,0 +1,166 @@
+package com.hakai.music.source.youtube
+
+import com.hakai.music.core.config.UserPreferences
+import com.hakai.music.core.error.AppError
+import com.hakai.music.core.error.AppException
+import com.hakai.music.core.logging.HakaiLog
+import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.logging.PlaybackTrace
+import com.hakai.music.core.util.Clock
+import com.hakai.music.source.api.ResolvePurpose
+import com.hakai.music.source.api.ResolvedStream
+import com.hakai.music.source.api.StreamResolver
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Resolves a stream straight from an InnerTube player response, with no page and no player.
+ *
+ * This exists because the WEB player response is cipher-only (see `docs/reference/playback.md` §7):
+ * it yields no URL, so downloads cannot write a file and ExoPlayer has nothing to open. The mobile
+ * and headset clients return the same formats with plain `url` fields, which makes one HTTP call
+ * enough for both pipelines and keeps a WebView off the critical path.
+ *
+ * More than one such client is tried, in order, because none of them is reliable on its own — see
+ * [firstUsableFormat].
+ */
+@Singleton
+class DirectStreamResolver @Inject constructor(
+    private val innerTubeClient: InnerTubeClient,
+    private val preferences: UserPreferences,
+    private val clock: Clock,
+) : StreamResolver {
+
+    private val lock = Mutex()
+    private val cache = LinkedHashMap<String, ResolvedStream>()
+
+    override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
+        require(trackId.length == VIDEO_ID_LENGTH) { "not a YouTube video id" }
+        PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_REQUEST, trackId, "purpose=$purpose direct=true")
+
+        lock.withLock {
+            cache[trackId]?.let { cached ->
+                if (!cached.isExpired(clock.nowMillis() + EXPIRY_GUARD_MS)) {
+                    PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_CACHE_HIT, trackId, "itag=${cached.itag}")
+                    return cached
+                }
+                cache.remove(trackId)
+            }
+        }
+
+        val preferHighQuality = preferences.settings.firstOrNull()?.preferHighQualityAudio ?: true
+        val (client, format) = firstUsableFormat(trackId, preferHighQuality, purpose)
+
+        val resolved = ResolvedStream(
+            url = format.url,
+            mimeType = format.mimeType.substringBefore(';').ifBlank { "audio/mp4" },
+            itag = format.itag,
+            contentLength = format.contentLength,
+            bitrate = format.bitrate,
+            expiresAtMillis = expiryFromUrl(format.url),
+            // The URL was minted for this identity and 403s for any other, so it travels with the
+            // header that makes it openable.
+            requiresProxyHeaders = mapOf("User-Agent" to client.userAgent),
+        )
+
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.FORMAT_SELECTED,
+            trackId,
+            "itag=${format.itag} mime=${format.mimeType} bitrate=${format.bitrate} " +
+                "audioOnly=${format.audioOnly} contentLength=${format.contentLength}",
+        )
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.STREAM_READY,
+            trackId,
+            "url=${PlaybackTrace.safeUrl(resolved.url)} expiresAt=${resolved.expiresAtMillis}",
+        )
+
+        lock.withLock {
+            if (cache.size >= CACHE_ENTRIES) cache.remove(cache.keys.first())
+            cache[trackId] = resolved
+        }
+        HakaiLog.debug(LogArea.RESOLVE) { "resolved itag=${resolved.itag} directly" }
+        return resolved
+    }
+
+    /**
+     * Asks each streaming identity in turn and keeps the first response that yields a real URL.
+     *
+     * No single client can be trusted any more: ANDROID_VR is regularly answered with "Sign in to
+     * confirm you're not a bot" (which reaches us as a playability error and would otherwise sink
+     * the whole resolve), while IOS returns the same track with plain urls. Walking the list is
+     * what keeps a track on the ExoPlayer path — and downloadable at all, since a download has no
+     * WebView engine to fall back to.
+     *
+     * The failure that surfaces is the last one seen, so the reported reason still describes a
+     * genuine refusal rather than the walk itself. The winning client is returned alongside the
+     * format because the URL is only openable as that client.
+     */
+    private suspend fun firstUsableFormat(
+        trackId: String,
+        preferHighQuality: Boolean,
+        purpose: ResolvePurpose,
+    ): Pair<InnerTubeClient.StreamingClient, StreamFormat> {
+        var lastError: AppError? = null
+        for (client in InnerTubeClient.StreamingClient.entries) {
+            val response = try {
+                innerTubeClient.playerForStreaming(trackId, client)
+            } catch (failure: AppException) {
+                lastError = failure.error
+                PlaybackTrace.warn(
+                    PlaybackTrace.Stage.RESOLVE_FAILED,
+                    trackId,
+                    "client=$client transport refused (${failure.error})",
+                )
+                continue
+            }
+
+            val playability = PlayerResponseParser.playabilityError(response)
+            if (playability != null) {
+                lastError = playability
+                PlaybackTrace.warn(
+                    PlaybackTrace.Stage.PLAYABILITY,
+                    trackId,
+                    "client=$client error=$playability",
+                )
+                continue
+            }
+            // A live stream has no finite progressive file to hand ExoPlayer or a download; the
+            // WebView engine is the only thing that plays one. Logged and skipped rather than
+            // thrown, so a misjudged verdict on one client cannot silently end the whole walk.
+            if (PlayerResponseParser.isLive(response)) {
+                lastError = AppError.PlaybackUnavailable
+                PlaybackTrace.warn(PlaybackTrace.Stage.PLAYABILITY, trackId, "client=$client live stream")
+                continue
+            }
+
+            val available = PlayerResponseParser.formats(response)
+            PlaybackTrace.log(
+                PlaybackTrace.Stage.FORMATS,
+                trackId,
+                "client=$client withUrl=${available.size} " +
+                    "audioOnly=${available.count { it.audioOnly }} itags=${available.map { it.itag }}",
+            )
+            val picked = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
+            if (picked != null) return client to picked
+            lastError = noFormatError(purpose)
+        }
+        throw AppException(lastError ?: noFormatError(purpose))
+    }
+
+    private fun noFormatError(purpose: ResolvePurpose): AppError =
+        if (purpose == ResolvePurpose.DOWNLOAD) AppError.DownloadUnavailable else AppError.PlaybackUnavailable
+
+    /** Stream URLs carry their own `expire` in seconds; reading it drops a URL before it 403s. */
+    private fun expiryFromUrl(url: String): Long? =
+        Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
+
+    private companion object {
+        const val VIDEO_ID_LENGTH = 11
+        const val EXPIRY_GUARD_MS = 60_000L
+        const val CACHE_ENTRIES = 32
+    }
+}

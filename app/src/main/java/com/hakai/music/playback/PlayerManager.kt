@@ -67,12 +67,20 @@ class PlayerManager(
         val index = exoPlayer.currentMediaItemIndex
         val position = exoPlayer.currentPosition.coerceAtLeast(0L)
         val playWhenReady = exoPlayer.playWhenReady
+        val repeatMode = exoPlayer.repeatMode
+        val shuffleEnabled = exoPlayer.shuffleModeEnabled
 
         exoPlayer.stop()
 
         val engine = requireWebViewEngine()
-        engine.setMediaItems(items, index, position)
+        // Intent first, then content. The engine dispatches its load asynchronously, so a
+        // playWhenReady set afterwards loses the race and the freshly loaded page is paused again.
         engine.playWhenReady = playWhenReady
+        // Repeat and shuffle are the user's standing choice, not the engine's. Dropping them here
+        // is what made repeat silently turn itself off the moment a track took the WebView path.
+        engine.repeatMode = repeatMode
+        engine.shuffleModeEnabled = shuffleEnabled
+        engine.setMediaItems(items, index, position)
         engine.prepare()
 
         activeEngine = PlaybackEngineId.WEBVIEW
@@ -84,10 +92,14 @@ class PlayerManager(
         val items = (0 until engine.mediaItemCount).map { engine.getMediaItemAt(it) }
         val index = engine.currentMediaItemIndex
         val playWhenReady = engine.playWhenReady
+        val repeatMode = engine.repeatMode
+        val shuffleEnabled = engine.shuffleModeEnabled
 
         engine.stop()
         exoPlayer.setMediaItems(items, index, 0L)
         exoPlayer.playWhenReady = playWhenReady
+        exoPlayer.repeatMode = repeatMode
+        exoPlayer.shuffleModeEnabled = shuffleEnabled
         exoPlayer.prepare()
 
         activeEngine = PlaybackEngineId.EXOPLAYER

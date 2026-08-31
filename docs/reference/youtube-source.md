@@ -106,8 +106,10 @@ helpers — typed at the boundary we control (our domain models), tolerant in th
 
 `signatureCipher`, `adaptiveFormats`, `streamingData`, `itag`, `lmt` all appear. But per
 `playback.md`, the primary supply of *playable* URLs is the WebView player response, not a
-reimplemented cipher. **INFERRED**: `/player` over the iOS client is a secondary path used when the
-WebView is not warm.
+reimplemented cipher. **CONFIRMED on device**: the WEB player response contains no usable `url` at all — all 27 formats
+for a test track carried `signatureCipher` only. The iOS `/player` route that would have returned
+direct URLs is refused today (HTTP 400 `FAILED_PRECONDITION`). Playable audio therefore comes from
+the WebView player itself; see `docs/reference/playback.md` §7.
 
 ## 7. Confidence summary
 
@@ -117,6 +119,6 @@ WebView is not warm.
 | WEB client identity and version string | CONFIRMED |
 | API key harvested from a live page and cached | CONFIRMED |
 | iOS client profile exists in the builder | CONFIRMED |
-| iOS client is used specifically for `/player` | INFERRED |
+| iOS client is used specifically for `/player` | **FALSIFIED on 2026-08-31** — an iOS-profile `/player` call now returns HTTP 400 `FAILED_PRECONDITION`, with and without an API key. Whatever the reference build did, that route is closed today. |
 | Exact request body JSON per endpoint | UNKNOWN — bodies are assembled in obfuscated smali |
 | Whether signed-in endpoints are reachable anonymously | UNKNOWN |

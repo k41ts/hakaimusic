@@ -5,6 +5,7 @@ import com.hakai.music.core.error.AppError
 import com.hakai.music.core.error.AppException
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.logging.PlaybackTrace
 import com.hakai.music.core.util.Clock
 import com.hakai.music.playback.bridge.BridgeCommand
 import com.hakai.music.playback.bridge.BridgeEvent
@@ -18,6 +19,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -37,14 +39,44 @@ class WebViewStreamResolver @Inject constructor(
 ) : StreamResolver {
 
     private val lock = Mutex()
+
+    /**
+     * The page hosts exactly one player, so two resolves in flight would fight over it. Serialising
+     * them costs nothing here: the queue resolves items one at a time as they open.
+     */
+    private val resolveLock = Mutex()
     private val cache = LinkedHashMap<String, ResolvedStream>()
 
-    override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
+    /**
+     * Tracks whose player response carried no directly playable URL.
+     *
+     * Without this the player retries the source several times before surfacing an error, and each
+     * retry pays for another full page round trip. Remembering the verdict lets [PlayerManager]
+     * hand the track to the WebView engine in one step instead of four.
+     */
+    private val withoutDirectUrl = LinkedHashSet<String>()
+
+    override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream =
+        resolveLock.withLock { resolveExclusively(trackId, purpose) }
+
+    private suspend fun resolveExclusively(trackId: String, purpose: ResolvePurpose): ResolvedStream {
         require(trackId.length == VIDEO_ID_LENGTH) { "not a YouTube video id" }
+        PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_REQUEST, trackId, "purpose=$purpose")
 
         lock.withLock {
+            if (trackId in withoutDirectUrl) {
+                PlaybackTrace.log(
+                    PlaybackTrace.Stage.RESOLVE_FAILED,
+                    trackId,
+                    "known cipher-only track, failing fast (purpose=$purpose)",
+                )
+                throw AppException(noUrlError(purpose))
+            }
             cache[trackId]?.let { cached ->
-                if (!cached.isExpired(clock.nowMillis() + EXPIRY_GUARD_MS)) return cached
+                if (!cached.isExpired(clock.nowMillis() + EXPIRY_GUARD_MS)) {
+                    PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_CACHE_HIT, trackId, "itag=${cached.itag}")
+                    return cached
+                }
                 cache.remove(trackId)
             }
         }
@@ -52,29 +84,51 @@ class WebViewStreamResolver @Inject constructor(
         host.ensureStarted(trackId)
         val response = try {
             withTimeout(RESOLVE_TIMEOUT_MS) {
-                host.send(BridgeCommand.RequestPlayerResponse(host.currentSessionId, trackId))
+                // onSubscription runs once the collector is registered on the shared flow, so the
+                // response can never be emitted into the gap between sending and listening.
                 host.events
+                    .onSubscription { requestPlayerResponse(trackId) }
                     .filterIsInstance<BridgeEvent.PlayerResponse>()
                     .first { it.videoId == trackId }
                     .payload
             }
         } catch (timeout: TimeoutCancellationException) {
             HakaiLog.warn(LogArea.RESOLVE, "player response timed out", timeout)
+            PlaybackTrace.warn(
+                PlaybackTrace.Stage.RESOLVE_FAILED,
+                trackId,
+                "no PLAYER_RESPONSE within ${RESOLVE_TIMEOUT_MS}ms",
+            )
             throw AppException(AppError.ResolverBroken)
         }
 
-        PlayerResponseParser.playabilityError(response)?.let { throw AppException(it) }
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.PLAYER_RESPONSE,
+            trackId,
+            "keys=${response.keys} streamingData=${response.containsKey("streamingData")}",
+        )
+
+        PlayerResponseParser.playabilityError(response)?.let { error ->
+            PlaybackTrace.warn(PlaybackTrace.Stage.PLAYABILITY, trackId, "error=$error")
+            throw AppException(error)
+        }
 
         val preferHighQuality = preferences.settings.firstOrNull()?.preferHighQualityAudio ?: true
-        val format = PlayerResponseParser
-            .pickAudioFormat(PlayerResponseParser.formats(response), preferHighQuality)
-            ?: throw AppException(
-                if (purpose == ResolvePurpose.DOWNLOAD) {
-                    AppError.DownloadUnavailable
-                } else {
-                    AppError.PlaybackUnavailable
-                },
-            )
+        val available = PlayerResponseParser.formats(response)
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.FORMATS,
+            trackId,
+            "withUrl=${available.size} audioOnly=${available.count { it.audioOnly }} " +
+                "itags=${available.map { it.itag }}",
+        )
+        val format = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
+        if (format == null) {
+            lock.withLock {
+                if (withoutDirectUrl.size >= CACHE_ENTRIES) withoutDirectUrl.remove(withoutDirectUrl.first())
+                withoutDirectUrl += trackId
+            }
+            throw AppException(noUrlError(purpose))
+        }
 
         val resolved = ResolvedStream(
             url = format.url,
@@ -86,12 +140,62 @@ class WebViewStreamResolver @Inject constructor(
             requiresProxyHeaders = emptyMap(),
         )
 
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.FORMAT_SELECTED,
+            trackId,
+            "itag=${format.itag} mime=${format.mimeType} bitrate=${format.bitrate} " +
+                "audioOnly=${format.audioOnly} contentLength=${format.contentLength}",
+        )
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.STREAM_READY,
+            trackId,
+            "url=${PlaybackTrace.safeUrl(resolved.url)} expiresAt=${resolved.expiresAtMillis}",
+        )
+
         lock.withLock {
             if (cache.size >= CACHE_ENTRIES) cache.remove(cache.keys.first())
             cache[trackId] = resolved
         }
         HakaiLog.debug(LogArea.RESOLVE) { "resolved itag=${resolved.itag} for a track" }
         return resolved
+    }
+
+    /**
+     * A cipher-only response means different things to the two pipelines: playback still has the
+     * WebView engine to fall back to, a download has nothing. Reporting the caller's own failure
+     * is what stops the downloads list from explaining itself with a playback error.
+     */
+    private fun noUrlError(purpose: ResolvePurpose): AppError =
+        if (purpose == ResolvePurpose.DOWNLOAD) AppError.DownloadUnavailable else AppError.PlaybackUnavailable
+
+    /**
+     * Drives the embedded player to the requested video and registers interest in its response.
+     *
+     * Asking alone is not enough: an embed page that has never been told to load anything sits in
+     * the UNSTARTED state, where `getPlayerResponse()` returns null forever. The reference app has
+     * the same split — its opcode 13 only registers interest, and the response is produced by the
+     * page after an actual Load (see `docs/reference/playback.md`).
+     *
+     * The player is muted and left paused because this call only wants metadata; the audio itself
+     * is ExoPlayer's job, and an unmuted page here would play the track twice.
+     */
+    private suspend fun requestPlayerResponse(trackId: String) {
+        val sessionId = host.currentSessionId
+        host.send(
+            BridgeCommand.Batch(
+                sessionId = sessionId,
+                actions = listOf(
+                    BridgeCommand.SetVolume(sessionId, 0f),
+                    BridgeCommand.Load(
+                        sessionId = sessionId,
+                        videoId = trackId,
+                        startSeconds = 0.0,
+                        playWhenReady = false,
+                    ),
+                    BridgeCommand.RequestPlayerResponse(sessionId, trackId),
+                ),
+            ),
+        )
     }
 
     /**

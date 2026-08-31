@@ -18,6 +18,9 @@ interface MediaSource {
         filter: SearchFilter = SearchFilter.ALL,
     ): SearchPage
 
+    /** Autocomplete for a partial query. Empty when the source has nothing to offer. */
+    suspend fun suggestions(query: String): List<String>
+
     suspend fun getTrack(id: String): Track?
 
     suspend fun getPlaylist(id: String, continuation: String? = null): Playlist?

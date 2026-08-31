@@ -54,12 +54,12 @@ Two engines behind one media session:
 - **WebView engine** (fallback) drives the real YouTube player in a headless WebView, implemented as
   a Media3 `SimpleBasePlayer` so the session cannot tell the two apart.
 
-`PlayerManager` starts on ExoPlayer, swaps to the WebView engine when a source-level error says the
-resolved URL is unusable, and returns to ExoPlayer on the next item.
+`PlayerManager` starts on ExoPlayer, swaps to the WebView engine when a source-level error says no
+usable URL exists, and returns to ExoPlayer on the next item.
 
-The same headless WebView is also the **stream resolver**: it asks the embedded player for its own
-player response, so stream URLs arrive already signed and no signature cipher is reimplemented here.
-That strategy is documented, with evidence, in [`docs/reference/playback.md`](docs/reference/playback.md).
+On current YouTube the WEB player response is cipher-only — verified on device — so a YouTube track
+is played by the WebView engine, while ExoPlayer serves local files and downloads. The measurements
+behind that are in [`docs/reference/playback.md`](docs/reference/playback.md) §7.
 
 ## Privacy
 

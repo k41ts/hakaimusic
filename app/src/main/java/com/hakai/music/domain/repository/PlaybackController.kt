@@ -45,4 +45,13 @@ interface PlaybackController {
     fun moveQueueItem(from: Int, to: Int)
 
     fun clearQueue()
+
+    /**
+     * Ends the listening session outright: audio stops, the queue is emptied and forgotten, and the
+     * session goes inactive so the notification and lock-screen controls disappear.
+     *
+     * Distinct from [pause], which keeps everything ready to resume, and from [clearQueue], which
+     * only empties the list. This is the user saying they are done.
+     */
+    fun closePlayback()
 }

@@ -1,8 +1,10 @@
 package com.hakai.music.domain.repository
 
 import com.hakai.music.domain.model.HistoryEntry
+import com.hakai.music.domain.model.ListeningEvent
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueSnapshot
+import com.hakai.music.domain.model.SearchHistoryEntry
 import com.hakai.music.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +22,24 @@ interface LibraryRepository {
     suspend fun recordPlayback(track: Track, playedAtMillis: Long)
 
     suspend fun clearHistory()
+
+    /**
+     * Appends one act of listening. Called by the playback layer only — a screen has no way of
+     * knowing how long something actually played for.
+     */
+    suspend fun recordListeningEvent(event: ListeningEvent)
+
+    /** The locally ranked Top Daily row. Empty until there is enough listening to rank. */
+    fun observeTopDaily(limit: Int): Flow<List<Track>>
+
+    fun observeSearchHistory(limit: Int): Flow<List<SearchHistoryEntry>>
+
+    /** Call on submission only. Re-searching a known query promotes it instead of duplicating it. */
+    suspend fun recordSearch(query: String)
+
+    suspend fun deleteSearch(id: Long)
+
+    suspend fun clearSearchHistory()
 
     fun observePlaylists(): Flow<List<Playlist>>
 

@@ -31,6 +31,8 @@ class SearchResultsViewModelTest {
         var failNextSearch: AppError? = null
         var searchCalls = 0
 
+        override suspend fun suggestions(query: String): List<String> = source.suggestions(query)
+
         override suspend fun search(query: String, continuation: String?, filter: SearchFilter): SearchPage {
             searchCalls += 1
             failNextSearch?.let {

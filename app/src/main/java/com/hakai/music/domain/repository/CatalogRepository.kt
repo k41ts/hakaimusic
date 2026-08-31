@@ -14,6 +14,8 @@ interface CatalogRepository {
 
     suspend fun search(query: String, continuation: String?, filter: SearchFilter): SearchPage
 
+    suspend fun suggestions(query: String): List<String>
+
     suspend fun getTrack(id: String): Track?
 
     suspend fun getPlaylist(id: String, continuation: String?): Playlist?

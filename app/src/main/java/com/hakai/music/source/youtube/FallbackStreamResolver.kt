@@ -1,0 +1,48 @@
+package com.hakai.music.source.youtube
+
+import com.hakai.music.core.error.AppException
+import com.hakai.music.core.logging.HakaiLog
+import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.logging.PlaybackTrace
+import com.hakai.music.di.DirectResolver
+import com.hakai.music.di.PageResolver
+import com.hakai.music.source.api.ResolvePurpose
+import com.hakai.music.source.api.ResolvedStream
+import com.hakai.music.source.api.StreamResolver
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Tries the direct InnerTube resolve first and falls back to the page-driven one.
+ *
+ * The order matters both ways. Direct first, because it needs no WebView and so returns a URL that
+ * ExoPlayer and the downloader can both use — and because audio taken from a stream URL carries
+ * none of the ads the watch page's own player inserts. The WebView resolver stays behind it
+ * untouched, so anything the VR client refuses (and every case that made the page path necessary)
+ * still resolves exactly as it does today.
+ */
+@Singleton
+class FallbackStreamResolver @Inject constructor(
+    @param:DirectResolver private val direct: StreamResolver,
+    @param:PageResolver private val page: StreamResolver,
+) : StreamResolver {
+
+    override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream =
+        try {
+            direct.resolve(trackId, purpose)
+        } catch (failure: AppException) {
+            PlaybackTrace.warn(
+                PlaybackTrace.Stage.RESOLVE_FAILED,
+                trackId,
+                "direct resolve failed (${failure.error}), trying the page",
+            )
+            page.resolve(trackId, purpose)
+        } catch (failure: IOException) {
+            // The direct path is one HTTP call, so a transport failure is the common way it loses.
+            // It must not become a playback failure while the page path is still available.
+            HakaiLog.warn(LogArea.RESOLVE, "direct resolve transport failure", failure)
+            PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "direct resolve I/O failure")
+            page.resolve(trackId, purpose)
+        }
+}

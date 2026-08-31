@@ -148,13 +148,13 @@ private fun HomeContentList(
 
         item(key = "tracks-header") {
             SectionHeader(
-                title = "Top daily",
+                title = if (content.personalized) "Top daily" else "Popular right now",
                 actionLabel = "See all",
                 onActionClick = onSeeAllClick,
             )
         }
 
-        itemsIndexed(content.trending) { index, track ->
+        itemsIndexed(content.trending, key = { _, track -> "track-" + track.id }) { index, track ->
             TrackRow(
                 track = track,
                 subtitle = listOfNotNull(

@@ -15,6 +15,7 @@ import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.util.Clock
 import com.hakai.music.di.ApplicationScope
 import com.hakai.music.di.MainDispatcher
+import com.hakai.music.domain.model.ListeningEvent
 import com.hakai.music.domain.model.PlaybackEngineId
 import com.hakai.music.domain.model.PlaybackState
 import com.hakai.music.domain.model.PlaybackStatus
@@ -66,6 +67,7 @@ class MediaControllerPlaybackController @Inject constructor(
     private var controller: MediaController? = null
     private var progressJob: Job? = null
     private var lastRecordedTrackId: String? = null
+    private var listening: Listening? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -145,6 +147,20 @@ class MediaControllerPlaybackController @Inject constructor(
 
     override fun clearQueue() = withController { it.clearMediaItems() }
 
+    override fun closePlayback() {
+        // Closed out before the player forgets what was playing, or the time already listened to
+        // would be lost with it.
+        flushListening()
+        lastRecordedTrackId = null
+        withController { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        // The saved queue is what `restoreQueueIfEmpty` replays on the next launch. Leaving it
+        // behind would resurrect the session the user just closed.
+        scope.launch { libraryRepository.saveQueue(QueueSnapshot.EMPTY) }
+    }
+
     private fun withController(block: (MediaController) -> Unit) {
         scope.launch {
             val player = connect() ?: return@launch
@@ -184,7 +200,7 @@ class MediaControllerPlaybackController @Inject constructor(
                 val player = controller
                 if (player != null) {
                     withContext(mainDispatcher) {
-                        if (player.isPlaying) publish(player)
+                        if (player.isPlaying) publishProgress(player)
                     }
                 }
                 delay(PROGRESS_INTERVAL_MS)
@@ -211,6 +227,22 @@ class MediaControllerPlaybackController @Inject constructor(
             player.shuffleModeEnabled = saved.shuffleEnabled
             player.prepare()
         }
+    }
+
+    /**
+     * The twice-a-second update, kept to the two numbers that actually moved.
+     *
+     * [publish] rebuilds the queue snapshot, converting every media item in the queue back into a
+     * [Track] — on the main thread, at tick rate, however long the queue is. Nothing about the
+     * queue changes between ticks, so the full rebuild was pure jank that grew with queue length.
+     */
+    private fun publishProgress(player: Player) {
+        val position = player.currentPosition.coerceAtLeast(0L)
+        _queue.value = _queue.value.copy(positionMs = position)
+        _state.value = _state.value.copy(
+            positionMs = position,
+            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+        )
     }
 
     private fun publish(player: Player) {
@@ -252,7 +284,57 @@ class MediaControllerPlaybackController @Inject constructor(
         )
 
         persistOnTransition(track, snapshot)
+        accumulateListening(track, player)
     }
+
+    /**
+     * Turns the stream of player states into discrete listening events.
+     *
+     * Wall-clock accumulation while [Player.isPlaying], rather than the final playback position:
+     * position is reset by a seek and by repeat-one, and a paused track sitting at 3:00 was not
+     * listened to for three minutes. The event is closed out when the track changes or ends, which
+     * is also what makes each repeat-one pass count once.
+     */
+    private fun accumulateListening(track: Track?, player: Player) {
+        val now = clock.nowMillis()
+        val current = listening
+        if (track == null || current?.trackId != track.id) {
+            flushListening()
+            listening = track?.let { Listening(trackId = it.id, startedAt = now, lastTick = now) }
+            return
+        }
+        // Charged against the state we last saw, not the current one: the gap that ends a pause
+        // arrives as a single event, and billing it as playback would count the pause as listening.
+        if (current.wasPlaying) current.playedMs += (now - current.lastTick).coerceAtLeast(0L)
+        current.wasPlaying = player.isPlaying
+        current.lastTick = now
+        if (player.playbackState == Player.STATE_ENDED) {
+            current.completed = true
+            flushListening()
+        }
+    }
+
+    private fun flushListening() {
+        val finished = listening ?: return
+        listening = null
+        if (finished.playedMs <= 0L) return
+        val event = ListeningEvent(
+            trackId = finished.trackId,
+            startedAtMillis = finished.startedAt,
+            playDurationMs = finished.playedMs,
+            completed = finished.completed,
+        )
+        scope.launch { libraryRepository.recordListeningEvent(event) }
+    }
+
+    private class Listening(
+        val trackId: String,
+        val startedAt: Long,
+        var lastTick: Long,
+        var playedMs: Long = 0L,
+        var wasPlaying: Boolean = false,
+        var completed: Boolean = false,
+    )
 
     /**
      * Persisting on transitions rather than on every progress tick: a tick-rate write would hammer

@@ -4,14 +4,21 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.hakai.music.playback.engines.GiveUpOnRejectedStreamPolicy
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.hakai.music.MainActivity
+import com.hakai.music.R
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
+import com.hakai.music.core.logging.PlaybackTrace
 import com.hakai.music.di.ApplicationScope
 import com.hakai.music.playback.PlayerManager
 import com.hakai.music.playback.bridge.YouTubeWebViewHost
@@ -50,8 +57,8 @@ class PlaybackService : MediaLibraryService() {
         val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(
-                    ResolvingStreamDataSourceFactory(okHttpClient, streamResolver),
-                ),
+                    ResolvingStreamDataSourceFactory(this, okHttpClient, streamResolver),
+                ).setLoadErrorHandlingPolicy(GiveUpOnRejectedStreamPolicy()),
             )
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -78,6 +85,17 @@ class PlaybackService : MediaLibraryService() {
             onPlayerSwapped = { swapped -> session.player = swapped },
         )
 
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(PLAYBACK_CHANNEL_ID)
+                .setChannelName(R.string.notification_channel_playback)
+                .build()
+                .apply { setSmallIcon(R.drawable.ic_notification_hakai) },
+        )
+        session.setMediaButtonPreferences(mediaButtonPreferences(session.player))
+        exoPlayer.addListener(MediaButtonListener(session))
+
+        exoPlayer.addListener(TraceListener(exoPlayer))
         HakaiLog.info(LogArea.PLAYER) { "playback service created" }
     }
 
@@ -106,6 +124,113 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    /**
+     * Shuffle and repeat are the controls a listener reaches for without unlocking the phone, so
+     * they are published as session buttons instead of living only on the player screen.
+     *
+     * These are *preferences*: Media3 hands them to the platform, which decides how many actually
+     * appear and where. Both are plain player commands, so a controller that never talks to our
+     * code — Android Auto, a watch, a car head unit — can still execute them.
+     */
+    private fun mediaButtonPreferences(player: Player): List<CommandButton> {
+        val shuffleOn = player.shuffleModeEnabled
+        val shuffle = CommandButton.Builder(
+            if (shuffleOn) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+        )
+            .setDisplayName(getString(R.string.cd_shuffle))
+            .setPlayerCommand(Player.COMMAND_SET_SHUFFLE_MODE, !shuffleOn)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        val repeat = CommandButton.Builder(
+            when (player.repeatMode) {
+                Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+                Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+                else -> CommandButton.ICON_REPEAT_OFF
+            },
+        )
+            .setDisplayName(getString(R.string.cd_repeat))
+            .setPlayerCommand(Player.COMMAND_SET_REPEAT_MODE, nextRepeatMode(player.repeatMode))
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        return listOf(shuffle, repeat)
+    }
+
+    /**
+     * A command button carries a fixed parameter, so the buttons are rebuilt whenever the state they
+     * encode moves — otherwise the notification would keep offering the transition it already made.
+     */
+    private inner class MediaButtonListener(
+        private val session: MediaLibrarySession,
+    ) : Player.Listener {
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = refresh()
+
+        override fun onRepeatModeChanged(repeatMode: Int) = refresh()
+
+        override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = refresh()
+
+        private fun refresh() {
+            session.setMediaButtonPreferences(mediaButtonPreferences(session.player))
+        }
+    }
+
+    /**
+     * Diagnostic mirror of the player. It changes no behaviour: it exists so a silent track can be
+     * told apart from a track that never reached the player at all.
+     */
+    private inner class TraceListener(private val player: ExoPlayer) : Player.Listener {
+
+        override fun onPlaybackStateChanged(playbackState: Int) = report("playbackState")
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = report("isPlaying")
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+            report("playWhenReady reason=$reason")
+
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            PlaybackTrace.log(
+                PlaybackTrace.Stage.EXO_STATE,
+                mediaItem?.mediaId,
+                "transition reason=$reason uri=${mediaItem?.localConfiguration?.uri}",
+            )
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            PlaybackTrace.log(
+                PlaybackTrace.Stage.EXO_AUDIO,
+                player.currentMediaItem?.mediaId,
+                "audioSessionId=$audioSessionId volume=${player.volume} " +
+                    "deviceVolume=${player.deviceVolume} muted=${player.isDeviceMuted}",
+            )
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            PlaybackTrace.warn(
+                PlaybackTrace.Stage.EXO_ERROR,
+                player.currentMediaItem?.mediaId,
+                "code=${error.errorCode} name=${error.errorCodeName} " +
+                    "cause=${error.cause?.let { it::class.simpleName }} " +
+                    "causeMessage=${error.cause?.message} " +
+                    "rootCause=${error.rootCauseName()}",
+                error,
+            )
+        }
+
+        private fun report(what: String) {
+            PlaybackTrace.log(
+                PlaybackTrace.Stage.EXO_STATE,
+                player.currentMediaItem?.mediaId,
+                "$what state=${player.playbackState.stateName()} isPlaying=${player.isPlaying} " +
+                    "playWhenReady=${player.playWhenReady} volume=${player.volume} " +
+                    "suppression=${player.playbackSuppressionReason} " +
+                    "position=${player.currentPosition} duration=${player.duration} " +
+                    "items=${player.mediaItemCount}",
+            )
+        }
+    }
+
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
         this,
         0,
@@ -114,4 +239,26 @@ class PlaybackService : MediaLibraryService() {
         },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+}
+
+private const val PLAYBACK_CHANNEL_ID = "hakai.playback"
+
+private fun nextRepeatMode(current: Int): Int = when (current) {
+    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+    else -> Player.REPEAT_MODE_OFF
+}
+
+private fun Int.stateName(): String = when (this) {
+    Player.STATE_IDLE -> "IDLE"
+    Player.STATE_BUFFERING -> "BUFFERING"
+    Player.STATE_READY -> "READY"
+    Player.STATE_ENDED -> "ENDED"
+    else -> "UNKNOWN($this)"
+}
+
+private fun PlaybackException.rootCauseName(): String {
+    var current: Throwable = this
+    while (current.cause != null && current.cause !== current) current = current.cause!!
+    return "${current::class.simpleName}: ${current.message}"
 }

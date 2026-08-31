@@ -2,12 +2,15 @@ package com.hakai.music.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hakai.music.domain.model.Download
 import com.hakai.music.domain.model.PlaybackState
+import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueSnapshot
 import com.hakai.music.domain.model.RepeatMode
 import com.hakai.music.domain.model.Track
 import com.hakai.music.core.util.Clock
 import com.hakai.music.domain.repository.CatalogRepository
+import com.hakai.music.domain.repository.DownloadRepository
 import com.hakai.music.domain.repository.LibraryRepository
 import com.hakai.music.domain.repository.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,6 +18,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -30,10 +34,28 @@ class PlaybackViewModel @Inject constructor(
     private val controller: PlaybackController,
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
     private val clock: Clock,
 ) : ViewModel() {
 
     val state: StateFlow<PlaybackState> = controller.state
+
+    /**
+     * Just "is there something playing", for the parts of the shell that only need to know whether
+     * to show the strip.
+     *
+     * [state] changes twice a second while playing, because the position moves. Anything that reads
+     * it recomposes at that rate — and the app shell reading it meant every progress tick
+     * recomposed the NavHost and, through it, every visible song row.
+     */
+    val hasTrack: StateFlow<Boolean> = controller.state
+        .map { it.track != null }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = controller.state.value.track != null,
+        )
     val queue: StateFlow<QueueSnapshot> = controller.queue
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,14 +70,59 @@ class PlaybackViewModel @Inject constructor(
             initialValue = false,
         )
 
-    fun toggleFavorite() {
-        val track = state.value.track ?: return
-        viewModelScope.launch {
-            libraryRepository.setFavorite(
-                track = track.copy(addedAt = clock.nowMillis()),
-                favorite = !isCurrentTrackFavorite.value,
-            )
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentTrackDownload: StateFlow<Download?> = controller.state
+        .map { it.track?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { trackId ->
+            if (trackId == null) flowOf(null) else downloadRepository.observeDownload(trackId)
         }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = null,
+        )
+
+    /** Only local playlists can receive a track; a YouTube playlist is read-only for us. */
+    val localPlaylists: StateFlow<List<Playlist>> = libraryRepository.observePlaylists()
+        .map { playlists -> playlists.filter { it.isLocal } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList(),
+        )
+
+    fun toggleFavorite() {
+        val track = currentTrackForLibrary() ?: return
+        viewModelScope.launch {
+            libraryRepository.setFavorite(track = track, favorite = !isCurrentTrackFavorite.value)
+        }
+    }
+
+    fun addCurrentTrackToPlaylist(playlistId: String) {
+        val track = currentTrackForLibrary() ?: return
+        viewModelScope.launch { libraryRepository.addToPlaylist(playlistId, listOf(track)) }
+    }
+
+    fun addCurrentTrackToNewPlaylist(title: String) {
+        val track = currentTrackForLibrary() ?: return
+        viewModelScope.launch { libraryRepository.createPlaylist(title.trim(), listOf(track)) }
+    }
+
+    fun downloadCurrentTrack() {
+        val track = currentTrackForLibrary() ?: return
+        viewModelScope.launch { downloadRepository.enqueue(track) }
+    }
+
+    fun retryCurrentTrackDownload() {
+        val trackId = state.value.track?.id ?: return
+        viewModelScope.launch { downloadRepository.retry(trackId) }
+    }
+
+    /** Cancelling a live download and discarding a finished one are the same gesture to the user. */
+    fun discardCurrentTrackDownload() {
+        val trackId = state.value.track?.id ?: return
+        viewModelScope.launch { downloadRepository.delete(trackId) }
     }
 
     fun play(tracks: List<Track>, startIndex: Int = 0) = controller.playNow(tracks, startIndex)
@@ -91,6 +158,8 @@ class PlaybackViewModel @Inject constructor(
 
     fun clearQueue() = controller.clearQueue()
 
+    fun closePlayback() = controller.closePlayback()
+
     fun cycleRepeatMode() {
         val next = when (state.value.repeatMode) {
             RepeatMode.OFF -> RepeatMode.ALL
@@ -101,6 +170,13 @@ class PlaybackViewModel @Inject constructor(
     }
 
     fun toggleShuffle() = controller.setShuffleEnabled(!state.value.shuffleEnabled)
+
+    /**
+     * The session strips [Track.addedAt] in transit, so it is stamped here: without it the library
+     * would sort every track added from the player as if it had no age.
+     */
+    private fun currentTrackForLibrary(): Track? =
+        state.value.track?.copy(addedAt = clock.nowMillis())
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L

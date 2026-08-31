@@ -24,6 +24,15 @@
   var player = null;
   var pollTimer = null;
   var wantedPlayerResponses = Object.create(null);
+  var lastDiag = null;
+
+  // The poll runs twice a second; repeating an unchanged diagnostic would bury everything else.
+  function diag(payload) {
+    var key = JSON.stringify(payload);
+    if (key === lastDiag) return;
+    lastDiag = key;
+    post("DIAG", payload);
+  }
 
   function post(type, payload) {
     if (!window.hakaiBridge) return;
@@ -92,10 +101,41 @@
     try {
       res = player.getPlayerResponse();
     } catch (e) {
+      diag({ where: "getPlayerResponse", threw: String(e && e.message) });
       return;
     }
-    if (!res || !res.videoDetails) return;
+    if (!res) {
+      diag({ where: "getPlayerResponse", result: "null", state: player.getPlayerState() });
+      return;
+    }
+    if (!res.videoDetails) {
+      var ps = res.playabilityStatus || {};
+      diag({
+        where: "getPlayerResponse",
+        result: "no-videoDetails",
+        keys: Object.keys(res),
+        status: ps.status || null,
+        reason: ps.reason || null,
+        subreason: (ps.errorScreen && ps.errorScreen.playerErrorMessageRenderer &&
+                    ps.errorScreen.playerErrorMessageRenderer.subreason)
+                   ? JSON.stringify(ps.errorScreen.playerErrorMessageRenderer.subreason).slice(0, 300)
+                   : null,
+        href: String(location.href),
+        state: player.getPlayerState()
+      });
+      return;
+    }
     var videoId = res.videoDetails.videoId;
+    diag({
+      where: "getPlayerResponse",
+      result: "ok",
+      videoId: videoId,
+      wanted: Object.keys(wantedPlayerResponses),
+      hasStreamingData: !!res.streamingData,
+      adaptiveCount: res.streamingData && res.streamingData.adaptiveFormats ? res.streamingData.adaptiveFormats.length : 0,
+      progressiveCount: res.streamingData && res.streamingData.formats ? res.streamingData.formats.length : 0,
+      playability: res.playabilityStatus ? res.playabilityStatus.status : null
+    });
     if (!videoId || !wantedPlayerResponses[videoId]) return;
     delete wantedPlayerResponses[videoId];
     post("PLAYER_RESPONSE", {
@@ -108,6 +148,10 @@
 
   function attach(p) {
     player = p;
+    // The watch page starts its own playback. Muting the moment the bridge attaches keeps this
+    // surface silent: it exists to report the player response, and audio is ExoPlayer's job.
+    // The fallback engine re-enables volume explicitly when it takes over.
+    try { p.setVolume(0); } catch (e) { /* player not ready for volume yet */ }
     try {
       p.addEventListener("onStateChange", function () {
         emitState();
@@ -124,7 +168,13 @@
       emitProgress();
       deliverPlayerResponse();
     }, 500);
-    post("CONNECTED", { href: String(location.href) });
+    post("CONNECTED", {
+      href: String(location.href),
+      state: p.getPlayerState(),
+      hasGetPlayerResponse: typeof p.getPlayerResponse === "function",
+      hasLoadVideoByPlayerVars: typeof p.loadVideoByPlayerVars === "function",
+      hasPreload: typeof p.preloadVideoByPlayerVars === "function"
+    });
     emitState();
   }
 
@@ -154,6 +204,9 @@
       return ERR;
     }
     if (!cmd || cmd.sessionId !== SESSION_ID) return ERR;
+    if (cmd.type !== "BATCH") {
+      post("DIAG", { where: "command", type: cmd.type, state: player.getPlayerState() });
+    }
 
     try {
       switch (cmd.type) {
@@ -167,18 +220,28 @@
         case "LOAD":
           if (typeof cmd.videoId !== "string" || cmd.videoId.length !== 11) return ERR;
           wantedPlayerResponses[cmd.videoId] = true;
-          player.loadVideoByPlayerVars({
-            video_id: cmd.videoId,
-            start: typeof cmd.startSeconds === "number" ? cmd.startSeconds : 0,
-            autoplay: cmd.playWhenReady !== false,
-            pause_at_start: cmd.playWhenReady === false
-          });
+          var start = typeof cmd.startSeconds === "number" ? cmd.startSeconds : 0;
+          // The host navigates to the watch page for the requested id, so most of the time the
+          // right video is already loaded. Re-loading it through loadVideoByPlayerVars resets the
+          // watch-page player to UNSTARTED and it never recovers, so only switch when the video
+          // genuinely differs, and then through the public loadVideoById.
+          if (currentVideoId() === cmd.videoId) {
+            if (start > 0) player.seekTo(start, true);
+          } else if (typeof player.loadVideoById === "function") {
+            player.loadVideoById({ videoId: cmd.videoId, startSeconds: start });
+          } else {
+            return ERR;
+          }
+          if (cmd.playWhenReady === false) player.pauseVideo();
+          else player.playVideo();
           return OK;
 
         case "PRELOAD":
           if (typeof cmd.videoId !== "string" || cmd.videoId.length !== 11) return ERR;
-          if (typeof player.preloadVideoByPlayerVars !== "function") return ERR;
-          player.preloadVideoByPlayerVars({ video_id: cmd.videoId }, undefined, 60);
+          // Deliberately inert on the watch page. preloadVideoByPlayerVars belongs to the embed
+          // player; on a watch page it swaps the video that is currently playing, which is how the
+          // next queue item used to steal playback from the current one. The page buffers ahead on
+          // its own, so there is nothing worth risking here.
           return OK;
 
         case "REQUEST_PLAYER_RESPONSE":

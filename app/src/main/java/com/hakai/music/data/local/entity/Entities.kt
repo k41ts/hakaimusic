@@ -84,6 +84,41 @@ data class HistoryEntity(
     val playCount: Int,
 )
 
+/**
+ * One act of listening.
+ *
+ * Separate from [HistoryEntity], which is a per-track running tally: this is the append-only event
+ * log the ranking reads, and it is what a future account sync would upload. The playback layer
+ * writes it; no UI ever does.
+ */
+@Entity(
+    tableName = "listening_events",
+    foreignKeys = [
+        ForeignKey(
+            entity = TrackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["trackId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("trackId"), Index("startedAt")],
+)
+data class ListeningEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val trackId: String,
+    val startedAt: Long,
+    val playDurationMs: Long,
+    val completed: Boolean,
+)
+
+/** `query` keeps the user's own casing; matching is done case-insensitively at the DAO. */
+@Entity(tableName = "search_history", indices = [Index("searchedAt")])
+data class SearchHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val query: String,
+    val searchedAt: Long,
+)
+
 @Entity(tableName = "queue", indices = [Index("position")])
 data class QueueEntity(
     @PrimaryKey val uid: Long,

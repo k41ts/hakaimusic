@@ -31,6 +31,14 @@ class DefaultCatalogRepository @Inject constructor(
     override suspend fun search(query: String, continuation: String?, filter: SearchFilter): SearchPage =
         call { mediaSource.search(query, continuation, filter) }
 
+    /**
+     * Suggestions are typed against, so they skip the retry and the breaker: a slow or failed
+     * lookup must never hold up the next keystroke, and an empty list is a fine answer.
+     */
+    override suspend fun suggestions(query: String): List<String> = withContext(ioDispatcher) {
+        runCatching { mediaSource.suggestions(query) }.getOrDefault(emptyList())
+    }
+
     override suspend fun getTrack(id: String): Track? = call { mediaSource.getTrack(id) }
 
     override suspend fun getPlaylist(id: String, continuation: String?): Playlist? =

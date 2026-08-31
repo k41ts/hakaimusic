@@ -18,29 +18,45 @@ device* matters more here than a tidy checklist.
 | Ads / analytics in `releaseRuntimeClasspath` | none — zero matches for firebase, admob, applovin, play-services, crashlytics |
 | Room schema export | `app/schemas/…/1.json` present |
 
-## Not verified — needs a physical device
+## Verified on a real device — 2026-08-31
 
-No Android device was attached to adb during this work, and no emulator image is installed. Nothing
-below has been observed running. **Playback in particular is unproven end to end.**
+Infinix X6853, Android 15 (SDK 35), WebView 151.0.7922.200.
+
+| Check | Evidence |
+|---|---|
+| App installs and launches | `com.hakai.music.debug` |
+| Deep link routes and starts playback | `am start -a VIEW -d "https://www.youtube.com/watch?v=..."` reaches the player |
+| Resolver reaches the player response | `PLAYER_RESPONSE keys=[playabilityStatus, videoDetails, streamingData]`, `playability: OK`, 26 adaptive + 1 progressive format |
+| Engine fallback fires | `[PLAYER] falling back to WebView engine after ERROR_CODE_IO_UNSPECIFIED` |
+| **Audio actually plays** | `dumpsys audio` → `AAudio ... state:started usage=USAGE_MEDIA 48 kHz stereo` from the app uid; Chromium holds audio focus |
+| Lock-screen / notification controls, pause, skip | reported working by the user before this session, unchanged after |
+
+Playback of a YouTube track is served by the **WebView engine**, not ExoPlayer — see
+`docs/reference/playback.md` §7 for why, with evidence. ExoPlayer remains primary and is tried first
+for every item; it serves local and downloaded files.
+
+## Still not verified
+
+Nothing below has been observed running.
 
 ```bash
 cd E:/coding/personal/HakaiMusic && ./gradlew :app:installDebug && adb shell am start -n com.hakai.music.debug/com.hakai.music.MainActivity
 ```
 
-Manual checklist once a phone is attached:
+Manual checklist still outstanding:
 
 - [ ] search returns results, pagination loads more on scroll
-- [ ] tap a track → first sound (target < 2 s warm)
+- [ ] first sound within the 2 s warm target (currently ~6 s cold: the page has to load before the
+      engine swap can happen)
 - [ ] press Home — audio continues
 - [ ] screen off — audio continues
-- [ ] lock screen controls: play / pause / next / previous / seek
 - [ ] Bluetooth headset controls, headset unplug pauses
 - [ ] incoming call pauses, then resumes
 - [ ] rotate the device — playback and queue survive
 - [ ] kill and reopen the app — queue restores at the right position
-- [ ] share a YouTube link into the app — opens the right screen
+- [ ] skipping through a queue keeps playing the *right* track (preload was disabled because it
+      hijacked the current video; queue advance needs its own pass)
 - [ ] download a track, then play it in airplane mode
-- [ ] airplane mode with no cache — every screen shows a readable error, no crash
 - [ ] TalkBack pass over Home, Now Playing, Queue
 - [ ] font scale 200% — no clipped or unreachable controls
 
@@ -74,7 +90,7 @@ cd E:/coding/personal/HakaiMusic && ./gradlew :app:connectedDebugAndroidTest
 
 | Thing | Why |
 |---|---|
-| UMP / SABR segment protocol | The reference app implements it; reproducing it is a large native-scale effort and the WebView path already covers the failure case it exists for. |
+| UMP / SABR segment protocol | The reference app implements it; reproducing it is a large native-scale effort, and the WebView engine now carries playback outright. |
 | ffmpeg | A 2.6 MB native blob for a mux step we have not proven we hit, and upstream `ffmpeg-kit` distribution is discontinued. Progressive audio needs no mux. |
 | Signed-in features (like, subscribe, remote playlists) | Requires account handling the product does not ask for. |
 | Native hooking (bytehook / shadowhook) | Present in the reference app; no legitimate need here. |
@@ -88,5 +104,8 @@ cd E:/coding/personal/HakaiMusic && ./gradlew :app:connectedDebugAndroidTest
    until it runs on a device**.
 3. **Search-filter `params` tokens** are pinned opaque strings. They are stable in practice but not
    derivable, so a change there fails the filtered searches specifically.
-4. **The WebView resolver is the single point of failure for playback.** If the embed page stops
-   exposing `getPlayerResponse()`, nothing plays. That is the same bet the reference app makes.
+4. **The WebView is the single point of failure for YouTube playback**, now confirmed rather than
+   suspected: the WEB player response is cipher-only, so ExoPlayer has no URL to play and the audio
+   comes from the page. That is the same bet the reference app makes.
+5. **Cold start to first sound is ~6 s**, because the watch page must load, the resolver must fail,
+   and the engine must swap. Warming the WebView earlier is the obvious lever and has not been done.

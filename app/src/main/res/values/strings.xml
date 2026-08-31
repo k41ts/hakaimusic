@@ -20,6 +20,30 @@
     <string name="cd_back">Back</string>
     <string name="cd_artwork">Album artwork</string>
     <string name="cd_seek_bar">Seek position</string>
+    <string name="cd_add_to_playlist">Add to playlist</string>
+    <string name="cd_download">Download</string>
+    <string name="cd_download_cancel">Cancel download</string>
+    <string name="cd_download_delete">Delete download</string>
+    <string name="cd_download_retry">Retry download</string>
+
+    <string name="notification_channel_playback">Playback</string>
+
+    <string name="playlist_add_title">Add to playlist</string>
+    <string name="playlist_new">New playlist</string>
+    <string name="playlist_name_hint">Playlist name</string>
+    <string name="playlist_none_yet">No playlists yet</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_create">Create</string>
+
+    <string name="download_queued">Queued</string>
+    <string name="download_running">Downloading</string>
+    <string name="download_paused">Paused</string>
+    <string name="download_saved">Saved offline</string>
+    <string name="download_failed">Download failed</string>
+
+    <string name="search_recent">Recent</string>
+    <string name="search_clear_all">Clear all</string>
+    <string name="cd_search_remove_recent">Remove recent search</string>
 
     <string name="state_loading">Loading</string>
     <string name="state_nothing_here">Nothing here yet</string>

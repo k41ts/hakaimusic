@@ -31,6 +31,9 @@ class YoutubeMediaSource @Inject constructor(
         )
     }
 
+    override suspend fun suggestions(query: String): List<String> =
+        client.suggestions(query)
+
     override suspend fun getTrack(id: String): Track? {
         val response = client.player(id)
         val details = response["videoDetails"]?.jsonObject ?: return null

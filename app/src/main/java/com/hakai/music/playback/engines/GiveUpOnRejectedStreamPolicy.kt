@@ -1,0 +1,38 @@
+package com.hakai.music.playback.engines
+
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.hakai.music.core.logging.PlaybackTrace
+import java.net.HttpURLConnection
+
+/**
+ * Stops ExoPlayer retrying a stream URL the server has refused outright.
+ *
+ * A `videoplayback` URL that answers 403 was minted under restrictions this app cannot satisfy, and
+ * it will answer 403 to every identical retry. The default policy spends several seconds finding
+ * that out, and every one of those seconds is time the WebView fallback — which can play the track
+ * — is not yet starting. Giving up immediately is what turns a stalled start into a slow one.
+ *
+ * Everything else keeps the default behaviour: an ordinary network hiccup still deserves a retry.
+ */
+@UnstableApi
+class GiveUpOnRejectedStreamPolicy : DefaultLoadErrorHandlingPolicy() {
+
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val rejected = info.exception as? HttpDataSource.InvalidResponseCodeException
+        return when (rejected?.responseCode) {
+            HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE -> {
+                PlaybackTrace.warn(
+                    PlaybackTrace.Stage.RESOLVE_FAILED,
+                    null,
+                    "stream refused with ${rejected.responseCode}, not retrying",
+                )
+                C.TIME_UNSET
+            }
+            else -> super.getRetryDelayMsFor(info)
+        }
+    }
+}
