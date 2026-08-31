@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,7 +42,18 @@ class InnerTubeClient @Inject constructor(
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
 
-    private data class ClientConfig(val apiKey: String, val clientVersion: String)
+    private data class ClientConfig(
+        val apiKey: String,
+        val clientVersion: String,
+        /**
+         * The anonymous visitor identity the live page is currently handing out.
+         *
+         * Not decoration. Without it the streaming identities are answered with
+         * `LOGIN_REQUIRED / "Sign in to confirm you're not a bot"`, and the URLs that do come back
+         * serve only an opening slice of the file before refusing the rest.
+         */
+        val visitorData: String?,
+    )
 
     private val configLock = Mutex()
     private var cachedConfig: ClientConfig? = null
@@ -138,6 +150,7 @@ class InnerTubeClient @Inject constructor(
     }
 
     private fun StreamingClient.transport(): Client = when (this) {
+        StreamingClient.VISIONOS -> Client.VISIONOS
         StreamingClient.ANDROID_VR -> Client.ANDROID_VR
         StreamingClient.IOS -> Client.IOS
     }
@@ -153,11 +166,12 @@ class InnerTubeClient @Inject constructor(
         // its usefulness here is tied to a version that still answers with plain urls.
         val clientVersion = when (client) {
             Client.WEB -> config.clientVersion
+            Client.VISIONOS -> VISIONOS_CLIENT_VERSION
             Client.ANDROID_VR -> ANDROID_VR_CLIENT_VERSION
             Client.IOS -> IOS_CLIENT_VERSION
         }
         val payload = buildJsonObject {
-            put("context", context(client, clientVersion))
+            put("context", context(client, clientVersion, config.visitorData))
             body.forEach { (key, value) -> put(key, value) }
             if (continuation != null) put("continuation", continuation)
         }
@@ -171,6 +185,7 @@ class InnerTubeClient @Inject constructor(
             .header("Origin", ORIGIN)
             .header("User-Agent", client.userAgent)
             .header("Content-Type", "application/json")
+            .apply { config.visitorData?.let { header("X-Goog-Visitor-Id", it) } }
             .build()
 
         okHttpClient.newCall(request).execute().use { response ->
@@ -185,7 +200,11 @@ class InnerTubeClient @Inject constructor(
         }
     }
 
-    private fun context(client: Client, clientVersion: String): JsonObject = buildJsonObject {
+    private fun context(
+        client: Client,
+        clientVersion: String,
+        visitorData: String?,
+    ): JsonObject = buildJsonObject {
         put(
             "client",
             buildJsonObject {
@@ -193,8 +212,16 @@ class InnerTubeClient @Inject constructor(
                 put("clientVersion", clientVersion)
                 put("hl", "en")
                 put("gl", "US")
+                visitorData?.let { put("visitorData", it) }
                 when (client) {
                     Client.WEB -> put("platform", "DESKTOP")
+                    // The headset identity, described the way a real one describes itself.
+                    Client.VISIONOS -> {
+                        put("deviceMake", VISIONOS_DEVICE_MAKE)
+                        put("deviceModel", VISIONOS_DEVICE_MODEL)
+                        put("osName", VISIONOS_OS_NAME)
+                        put("osVersion", VISIONOS_OS_VERSION)
+                    }
                     // The VR client is answered with 400 unless it also describes the headset it
                     // ships on, so these fields are part of the identity, not decoration.
                     Client.ANDROID_VR -> {
@@ -218,6 +245,7 @@ class InnerTubeClient @Inject constructor(
 
     private enum class Client(val clientName: String, val nameId: String, val userAgent: String) {
         WEB(WEB_CLIENT_NAME, WEB_CLIENT_NAME_ID, USER_AGENT),
+        VISIONOS(VISIONOS_CLIENT_NAME, VISIONOS_CLIENT_NAME_ID, VISIONOS_USER_AGENT),
         ANDROID_VR(ANDROID_VR_CLIENT_NAME, ANDROID_VR_CLIENT_NAME_ID, ANDROID_VR_USER_AGENT),
         IOS(IOS_CLIENT_NAME, IOS_CLIENT_NAME_ID, IOS_USER_AGENT),
     }
@@ -230,6 +258,14 @@ class InnerTubeClient @Inject constructor(
      * else. Whoever opens the URL has to send this back.
      */
     enum class StreamingClient(val userAgent: String) {
+        /**
+         * First because it is the only identity here whose URLs serve the whole file.
+         *
+         * The others need a GVS PO token, which this app cannot mint; without one their URLs are
+         * answered for an opening slice and then refused, which is fine for playback and useless
+         * for a download.
+         */
+        VISIONOS(VISIONOS_USER_AGENT),
         ANDROID_VR(ANDROID_VR_USER_AGENT),
         IOS(IOS_USER_AGENT),
     }
@@ -239,9 +275,26 @@ class InnerTubeClient @Inject constructor(
         val scraped = runCatching { scrapeConfig() }
             .onFailure { HakaiLog.warn(LogArea.SEARCH, "client config scrape failed", it) }
             .getOrNull()
-        val config = scraped ?: ClientConfig(FALLBACK_API_KEY, FALLBACK_CLIENT_VERSION)
+        val config = scraped ?: ClientConfig(FALLBACK_API_KEY, FALLBACK_CLIENT_VERSION, null)
         cachedConfig = config
         config
+    }
+
+    /**
+     * The visitor id as it appears in the page, unescaped.
+     *
+     * It is embedded in a JSON string literal, so it arrives with `=` style escapes that the
+     * server rejects if replayed verbatim. Decoding it as the JSON string it is beats hand-rolling
+     * the escape rules.
+     */
+    private fun visitorData(html: String): String? {
+        val raw = VISITOR_DATA_REGEX.find(html)?.groupValues?.get(1) ?: return null
+        return runCatching {
+            json.parseToJsonElement("\"" + raw + "\"").jsonPrimitive.content
+        }.getOrElse {
+            HakaiLog.warn(LogArea.SEARCH, "unparseable visitorData")
+            null
+        }
     }
 
     private fun scrapeConfig(): ClientConfig? {
@@ -255,7 +308,7 @@ class InnerTubeClient @Inject constructor(
         }
         val apiKey = API_KEY_REGEX.find(html)?.groupValues?.get(1) ?: return null
         val clientVersion = CLIENT_VERSION_REGEX.find(html)?.groupValues?.get(1) ?: return null
-        return ClientConfig(apiKey, clientVersion)
+        return ClientConfig(apiKey, clientVersion, visitorData(html))
     }
 
     private companion object {
@@ -264,6 +317,17 @@ class InnerTubeClient @Inject constructor(
         const val ORIGIN = "https://www.youtube.com"
         const val WEB_CLIENT_NAME = "WEB"
         const val WEB_CLIENT_NAME_ID = "1"
+
+        const val VISIONOS_CLIENT_NAME = "VISIONOS"
+        const val VISIONOS_CLIENT_NAME_ID = "101"
+        const val VISIONOS_CLIENT_VERSION = "1.02"
+        const val VISIONOS_DEVICE_MAKE = "Apple"
+        const val VISIONOS_DEVICE_MODEL = "RealityDevice17,1"
+        const val VISIONOS_OS_NAME = "visionOS"
+        const val VISIONOS_OS_VERSION = "26.5.23O471"
+        const val VISIONOS_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
         const val ANDROID_VR_CLIENT_NAME = "ANDROID_VR"
         const val ANDROID_VR_CLIENT_NAME_ID = "28"
@@ -296,5 +360,6 @@ class InnerTubeClient @Inject constructor(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val API_KEY_REGEX = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"")
         val CLIENT_VERSION_REGEX = Regex("\"INNERTUBE_CONTEXT_CLIENT_VERSION\"\\s*:\\s*\"([^\"]+)\"")
+        val VISITOR_DATA_REGEX = Regex("\"visitorData\"\\s*:\\s*\"([^\"]+)\"")
     }
 }
