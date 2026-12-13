@@ -14,6 +14,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from '../lib/api.ts'
 import { displayArtist, identify } from '../lib/identity.ts'
 import { buildProfile, rank } from '../lib/recommend.ts'
+import { coverUrl } from '../components/Cover.tsx'
+import { artistQuery, interleave, isSong, looseTitle, sameArtist } from '../lib/radio.ts'
 import type { Track } from '../lib/types.ts'
 import { AudioEngine, EmbedEngine, NO_SOURCE, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
 import { useSession } from './session.tsx'
@@ -48,6 +50,8 @@ interface PlayerState {
   /** Whether the YouTube player may be used when direct audio fails (it can show ads). */
   allowEmbed: boolean
   playTracks: (tracks: Track[], startIndex?: number) => void
+  /** Plays one song and lets the queue continue with its artist and related songs. */
+  playRadio: (track: Track) => void
   playNext: (track: Track) => void
   addToQueue: (tracks: Track[]) => void
   removeAt: (index: number) => void
@@ -126,6 +130,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const alternativesTried = useRef(new Set<string>())
   const failuresInRow = useRef(0)
   const extending = useRef(false)
+  /** The song a radio started from: autoplay keeps following its artist. */
+  const radioSeed = useRef<Track | null>(null)
 
   // --- Listening log -----------------------------------------------------------------------------
   const listening = useRef<{ track: Track; startedAt: number; playedMs: number; since: number | null } | null>(null)
@@ -405,13 +411,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!autoplay || !current || repeat !== 'off' || extending.current) return
     if (index < queue.length - 2) return
     extending.current = true
-    api
-      .related(current.id)
-      .then(({ tracks }) => {
+    // Follow the artist of the song the user picked, not wherever autoplay has drifted since.
+    const seed = radioSeed.current ?? current
+    const name = artistQuery(seed)
+    // One search finds the hits, the second the album tracks; together they cover more than one song.
+    const findByArtist = (q: string) =>
+      api
+        .search(q, 'songs')
+        .then((page) => page.results.flatMap((r) => (r.kind === 'track' && sameArtist(seed, r.track) ? [r.track] : [])))
+        .catch(() => [] as Track[])
+    const byArtist = name
+      ? Promise.all([findByArtist(name), findByArtist(`${name} official audio`)]).then(([a, b]) => [...a, ...b])
+      : Promise.resolve([] as Track[])
+    Promise.all([api.related(current.id).then((r) => r.tracks), byArtist])
+      .then(([related, artistSongs]) => {
         const { session: s, queue: q } = live.current
         const profile = buildProfile(s.events, s.notInterested)
         const exclude = new Set(q.map((item) => item.track.id))
-        const picks = rank(tracks, profile, { exclude, perArtist: 2, limit: 10, novelOnly: false })
+        const played = new Set(q.map((item) => looseTitle(item.track)))
+        const fresh = (t: Track) => isSong(t) && !played.has(looseTitle(t))
+        const own = rank(artistSongs.filter(fresh), profile, { exclude, perArtist: 50, limit: 7, novelOnly: false })
+        const others = rank(related.filter(fresh), profile, { exclude, perArtist: 2, limit: 10, novelOnly: false })
+        const picks = interleave(own, others, 10)
         if (picks.length) setQueue((items) => [...items, ...wrap(picks, true)])
       })
       .catch(() => undefined)
@@ -427,7 +448,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       title: identify(current).cleanTitle,
       artist: displayArtist(current),
       album: 'HakaiMusic',
-      artwork: current.thumbnailUrl ? [{ src: current.thumbnailUrl, sizes: '480x360', type: 'image/jpeg' }] : [],
+      artwork: [{ src: coverUrl(current, 'large'), type: 'image/jpeg' }],
     })
   }, [current])
 
@@ -526,8 +547,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       flushListening(false)
       shouldPlay.current = true
       loadedId.current = null
+      radioSeed.current = null
       setQueue(wrap(tracks))
       setIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)))
+    },
+    playRadio: (track) => {
+      flushListening(false)
+      shouldPlay.current = true
+      loadedId.current = null
+      radioSeed.current = track
+      setQueue(wrap([track]))
+      setIndex(0)
     },
     playNext: (track) => {
       setQueue((q) => {

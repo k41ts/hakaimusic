@@ -5,6 +5,7 @@ import { identify } from '../lib/identity.ts'
 import type { Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
 import { useSession } from '../state/session.tsx'
+import { askText } from '../state/dialog.tsx'
 import { Icon } from './Icon.tsx'
 
 interface Props {
@@ -124,7 +125,7 @@ export function TrackMenu({ track, playlistId, recommended }: Props) {
                 className="menu-strong"
                 onClick={async () => {
                   done()
-                  const title = window.prompt('Playlist name', identify(track).cleanTitle)
+                  const title = await askText('New playlist', { value: identify(track).cleanTitle, action: 'Create' })
                   if (title) await session.createPlaylist(title, [track])
                 }}
               >

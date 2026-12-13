@@ -1,41 +1,69 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { coverUrl } from '../components/Cover.tsx'
 import { Icon } from '../components/Icon.tsx'
-import { CollectionCard, Shelf } from '../components/Shelf.tsx'
+import { Mosaic, newPlaylist } from '../components/Chrome.tsx'
 import { TrackList } from '../components/TrackRow.tsx'
 import { api } from '../lib/api.ts'
-import { art, formatTime } from '../lib/format.ts'
+import { art } from '../lib/format.ts'
 import type { RemoteCollection, Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
+import { askConfirm, askText } from '../state/dialog.tsx'
 import { useSession } from '../state/session.tsx'
 
 function totalLength(tracks: Track[]) {
   const ms = tracks.reduce((sum, t) => sum + (t.durationMs ?? 0), 0)
-  return ms ? formatTime(ms / 1000) : null
+  if (!ms) return null
+  const minutes = Math.round(ms / 60000)
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`
 }
 
-function CollectionHeader(props: { kind: string; title: string; image?: string | null; detail?: string | null; tracks: Track[]; round?: boolean; children?: React.ReactNode }) {
+function CollectionHeader(props: {
+  kind: string
+  title: string
+  image?: string | null
+  mosaic?: Track[]
+  detail?: string | null
+  tracks: Track[]
+  round?: boolean
+  children?: React.ReactNode
+}) {
   const player = usePlayer()
+  const playingHere = !!player.current && props.tracks.some((t) => t.id === player.current?.id)
+  // A blurred cover behind the header: the playlist's first song, or the channel's own picture.
+  const first = props.mosaic?.[0] ?? props.tracks[0]
+  const backdrop = first ? coverUrl(first, 'small') : props.image
   return (
     <header className="collection-head">
-      <div className={`collection-art${props.round ? ' is-round' : ''}`}>
-        {props.image ? <img src={props.image} alt="" /> : <span className="card-blank" />}
-      </div>
+      {backdrop && (
+        <div className="collection-backdrop" aria-hidden>
+          <img src={backdrop} alt="" />
+        </div>
+      )}
+      {props.mosaic ? (
+        <Mosaic tracks={props.mosaic} size={168} />
+      ) : (
+        <div className={`collection-art${props.round ? ' is-round' : ''}`}>{props.image ? <img src={props.image} alt="" /> : <span className="card-blank" />}</div>
+      )}
       <div className="collection-info">
-        <span className="collection-kind">{props.kind}</span>
         <h1>{props.title}</h1>
-        {props.detail && <p>{props.detail}</p>}
+        <p className="collection-detail num">{[props.kind, props.detail].filter(Boolean).join(', ')}</p>
         <div className="collection-actions">
-          <button className="play-button big" aria-label="Play" disabled={!props.tracks.length} onClick={() => player.playTracks(props.tracks)}>
-            <Icon name="play" size={26} />
+          <button
+            className="button primary"
+            disabled={!props.tracks.length}
+            onClick={() => (playingHere ? player.toggle() : player.playTracks(props.tracks))}
+          >
+            <Icon name={playingHere && player.playing ? 'pause' : 'play'} size={16} />
+            {playingHere && player.playing ? 'Pause' : 'Play'}
           </button>
           <button
-            className="icon-button"
-            aria-label="Shuffle play"
+            className="button"
             disabled={!props.tracks.length}
             onClick={() => player.playTracks([...props.tracks].sort(() => Math.random() - 0.5))}
           >
-            <Icon name="shuffle" />
+            <Icon name="shuffle" size={16} />
+            Shuffle
           </button>
           {props.children}
         </div>
@@ -113,26 +141,33 @@ export function UserPlaylistPage() {
   const detail = [`${playlist.tracks.length} songs`, totalLength(playlist.tracks)].filter(Boolean).join(', ')
   return (
     <div className="page">
-      <CollectionHeader kind="Playlist" title={playlist.title} image={playlist.tracks[0]?.thumbnailUrl} detail={detail} tracks={playlist.tracks}>
+      <CollectionHeader kind="Your playlist" title={playlist.title} mosaic={playlist.tracks} detail={detail} tracks={playlist.tracks}>
         <button
-          className="button"
-          onClick={() => {
-            const title = window.prompt('Rename playlist', playlist.title)
+          className="icon-button outlined"
+          aria-label="Rename playlist"
+          title="Rename"
+          onClick={async () => {
+            const title = await askText('Rename playlist', { value: playlist.title, action: 'Rename' })
             if (title) session.renamePlaylist(playlist.id, title)
           }}
         >
-          Rename
+          <Icon name="pencil" size={16} />
         </button>
         <button
-          className="icon-button"
+          className="icon-button outlined"
           aria-label="Delete playlist"
+          title="Delete"
           onClick={async () => {
-            if (!window.confirm(`Delete “${playlist.title}”? It will also disappear from your phone.`)) return
+            const sure = await askConfirm(`Delete “${playlist.title}”?`, {
+              body: 'It disappears from your phone too. The songs stay on YouTube.',
+              action: 'Delete playlist',
+            })
+            if (!sure) return
             await session.deletePlaylist(playlist.id)
             navigate('/library')
           }}
         >
-          <Icon name="trash" />
+          <Icon name="trash" size={16} />
         </button>
       </CollectionHeader>
       {playlist.tracks.length === 0 ? (
@@ -175,10 +210,7 @@ export function Library() {
         <h1 className="page-title">Library</h1>
         <button
           className="button primary"
-          onClick={async () => {
-            const title = window.prompt('Playlist name', 'New playlist')
-            if (title) await session.createPlaylist(title)
-          }}
+          onClick={() => newPlaylist(session.createPlaylist)}
         >
           New playlist
         </button>
@@ -186,11 +218,15 @@ export function Library() {
       {session.playlists.length === 0 ? (
         <p className="empty">No playlists yet. Make one here, or add songs from search with ⋯.</p>
       ) : (
-        <Shelf title="Playlists">
+        <section className="library-grid" aria-label="Playlists">
           {session.playlists.map((p) => (
-            <CollectionCard key={p.id} to={`/playlist/${p.id}`} title={p.title} subtitle={`${p.tracks.length} songs`} image={p.tracks[0]?.thumbnailUrl} />
+            <Link key={p.id} className="card card-hit library-card" to={`/playlist/${p.id}`}>
+              <Mosaic tracks={p.tracks} size={160} />
+              <span className="card-title">{p.title}</span>
+              <span className="card-sub">{p.tracks.length} {p.tracks.length === 1 ? 'song' : 'songs'}</span>
+            </Link>
           ))}
-        </Shelf>
+        </section>
       )}
       <section className="account">
         {session.user.photoURL ? <img src={session.user.photoURL} alt="" referrerPolicy="no-referrer" /> : <Icon name="user" size={32} />}

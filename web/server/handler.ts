@@ -3,6 +3,7 @@
  * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
  */
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
+import { MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
@@ -45,6 +46,30 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
       const q = required(url, 'q')
       const filter = (url.searchParams.get('filter') ?? 'all') as SearchFilter
       if (!(filter in FILTER_PARAMS)) throw new BadRequest('bad filter')
+      // Songs come from YouTube Music: real artists, album art, no trailers or compilations.
+      // Its continuation tokens carry an `m:` prefix so the next page goes back to it.
+      if (filter === 'songs' || filter === 'all') {
+        if (continuation?.startsWith('m:')) {
+          const raw = await music('search', { continuation: continuation.slice(2) })
+          const token = findContinuation(raw)
+          const page: SearchPage = { results: parseMusicTracks(raw).map((track) => ({ kind: 'track', track })), continuation: token ? `m:${token}` : null }
+          return { body: page, maxAge: 600 }
+        }
+        if (!continuation) {
+          const [songs, web] = await Promise.all([
+            music('search', { query: q, params: MUSIC_SONGS_PARAMS }).catch(() => null),
+            filter === 'all' ? innertube('search', { query: q }) : Promise.resolve(null),
+          ])
+          const tracks = songs ? parseMusicTracks(songs) : []
+          if (tracks.length) {
+            const others = web ? parseResults(web).filter((r) => r.kind !== 'track') : []
+            const token = songs ? findContinuation(songs) : null
+            const page: SearchPage = { results: [...tracks.map((track) => ({ kind: 'track' as const, track })), ...others], continuation: token ? `m:${token}` : null }
+            return { body: page, maxAge: 600 }
+          }
+          // YouTube Music found nothing or refused: the plain search below still answers.
+        }
+      }
       const params = FILTER_PARAMS[filter]
       const raw = continuation
         ? await innertube('search', { continuation })
@@ -58,6 +83,12 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
     }
     case 'related': {
       const id = required(url, 'id', VIDEO_ID)
+      if (!continuation) {
+        // YouTube Music's radio for this song: its artist first, then the artists around it.
+        const radio = await music('next', { videoId: id, playlistId: `RDAMVM${id}` }).catch(() => null)
+        const tracks = radio ? parseMusicTracks(radio).filter((t) => t.id !== id) : []
+        if (tracks.length >= 5) return { body: { tracks, continuation: null }, maxAge: 3600 }
+      }
       const raw = continuation
         ? await innertube('next', { continuation })
         : await innertube('next', { videoId: id })

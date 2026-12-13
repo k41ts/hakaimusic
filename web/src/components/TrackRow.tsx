@@ -1,4 +1,5 @@
-import { art, formatMs } from '../lib/format.ts'
+import { formatMs } from '../lib/format.ts'
+import { Cover } from './Cover.tsx'
 import { displayArtist, identify } from '../lib/identity.ts'
 import type { Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
@@ -12,9 +13,11 @@ interface Props {
   playlistId?: string
   recommended?: boolean
   showIndex?: boolean
+  /** A loose list (search results): play the song alone and let its artist's radio follow. */
+  radio?: boolean
 }
 
-export function TrackRow({ track, list, position, playlistId, recommended, showIndex }: Props) {
+export function TrackRow({ track, list, position, playlistId, recommended, showIndex, radio }: Props) {
   const player = usePlayer()
   const active = player.current?.id === track.id
   const identity = identify(track)
@@ -23,23 +26,23 @@ export function TrackRow({ track, list, position, playlistId, recommended, showI
     <div className={`track-row${active ? ' is-active' : ''}`}>
       <button
         className="track-main"
-        onClick={() => (active ? player.toggle() : player.playTracks(list, position))}
+        onClick={() => (active ? player.toggle() : radio ? player.playRadio(track) : player.playTracks(list, position))}
         aria-label={active && player.playing ? `Pause ${identity.cleanTitle}` : `Play ${identity.cleanTitle}`}
       >
-        {showIndex && <span className="track-index">{active && player.playing ? <span className="eq" aria-hidden /> : position + 1}</span>}
-        <img className="track-art" src={art(track.thumbnailUrl, track.id, "small")} alt="" loading="lazy" />
+        {showIndex && <span className="track-index num">{active && player.playing ? <span className="eq" aria-hidden /> : position + 1}</span>}
+        <Cover track={track} className="track-art" />
         <span className="track-text">
           <span className="track-title">{identity.cleanTitle}</span>
           <span className="track-sub">{displayArtist(track)}</span>
         </span>
-        <span className="track-duration">{formatMs(track.durationMs)}</span>
+        <span className="track-duration num">{formatMs(track.durationMs)}</span>
       </button>
       <TrackMenu track={track} playlistId={playlistId} recommended={recommended} />
     </div>
   )
 }
 
-export function TrackList(props: { tracks: Track[]; playlistId?: string; recommended?: boolean; showIndex?: boolean }) {
+export function TrackList(props: { tracks: Track[]; playlistId?: string; recommended?: boolean; showIndex?: boolean; radio?: boolean }) {
   return (
     <div className="track-list">
       {props.tracks.map((track, i) => (
@@ -51,6 +54,7 @@ export function TrackList(props: { tracks: Track[]; playlistId?: string; recomme
           playlistId={props.playlistId}
           recommended={props.recommended}
           showIndex={props.showIndex}
+          radio={props.radio}
         />
       ))}
     </div>

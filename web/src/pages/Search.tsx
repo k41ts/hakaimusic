@@ -178,7 +178,7 @@ export function Search() {
           {tracks.length > 0 && (
             <section className="section">
               <h2>Songs</h2>
-              <TrackList tracks={tracks} />
+              <TrackList tracks={tracks} radio />
             </section>
           )}
           {playlists.length > 0 && (

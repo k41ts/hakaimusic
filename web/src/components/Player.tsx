@@ -1,11 +1,37 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { art, formatTime } from '../lib/format.ts'
+import { formatTime } from '../lib/format.ts'
+import { cover } from './Shelf.tsx'
+import { Cover } from './Cover.tsx'
 import { displayArtist, identify } from '../lib/identity.ts'
 import { usePlayer } from '../state/player.tsx'
 import { useSession } from '../state/session.tsx'
 import { Icon } from './Icon.tsx'
 import { TrackMenu } from './TrackMenu.tsx'
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+
+/**
+ * When each queued song will start by the clock, if the queue plays straight through from here.
+ * Stops at the first song whose length is unknown: every time after it would be a guess.
+ */
+function useStartTimes(lengthsMs: (number | null)[]): (string | null)[] {
+  const player = usePlayer()
+  const remaining = Math.max(0, player.duration - player.position)
+  // Minute resolution is all the clock shows, so recompute only when the minute can change.
+  const tick = Math.floor((Date.now() + remaining * 1000) / 30_000)
+  return useMemo(() => {
+    let at = Date.now() + remaining * 1000
+    let known = player.duration > 0
+    return lengthsMs.map((ms) => {
+      const label = known ? clock.format(at) : null
+      if (ms) at += ms
+      else known = false
+      return label
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick, lengthsMs.join(','), player.duration > 0])
+}
 
 function Seek({ compact }: { compact?: boolean }) {
   const player = usePlayer()
@@ -118,7 +144,7 @@ export function PlayerBar() {
   return (
     <footer className="player-bar">
       <div className="pb-now" onClick={() => player.setExpanded(true)}>
-        <img className="pb-art" src={art(track.thumbnailUrl, track.id, "small")} alt="" />
+        <Cover track={track} className="pb-art" lazy={false} />
         <div className="pb-text">
           <span className="pb-title">{identity.cleanTitle}</span>
           <span className="pb-sub">{displayArtist(track)}</span>
@@ -129,6 +155,14 @@ export function PlayerBar() {
         <Seek />
       </div>
       <div className="pb-right">
+        <button
+          className={`icon-button ghost pb-expand${player.expanded ? ' is-on' : ''}`}
+          aria-label={player.expanded ? 'Close now playing' : 'Open now playing'}
+          aria-pressed={player.expanded}
+          onClick={() => player.setExpanded(!player.expanded)}
+        >
+          <Icon name={player.expanded ? 'down' : 'up'} />
+        </button>
         <Volume />
       </div>
       <div className="pb-mobile">
@@ -155,9 +189,29 @@ export function NowPlaying() {
   const track = player.current
   const identity = track ? identify(track) : null
   const upcoming = player.queue.slice(player.index + 1)
+  const startTimes = useStartTimes(upcoming.map((item) => item.track.durationMs))
+  const { expanded, setExpanded } = player
+
+  useEffect(() => {
+    if (!expanded) return
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setExpanded(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [expanded, setExpanded])
 
   return (
-    <aside className={`now-playing${player.expanded ? ' is-expanded' : ''}${track ? '' : ' is-idle'}`} aria-label="Now playing">
+    <aside
+      className={`now-playing${expanded ? ' is-expanded' : ''}${track ? '' : ' is-idle'}`}
+      aria-label="Now playing"
+      aria-hidden={!expanded || undefined}
+      inert={!expanded || undefined}
+    >
+      {track && (
+        <div className="np-backdrop" aria-hidden>
+          <img key={track.id} src={cover(track)} alt="" />
+        </div>
+      )}
+      <div className="np-stage">
       <div className="np-top">
         <button className="icon-button ghost np-collapse" aria-label="Close now playing" onClick={() => player.setExpanded(false)}>
           <Icon name="down" size={26} />
@@ -174,16 +228,7 @@ export function NowPlaying() {
         {/* Host for the opt-in YouTube fallback only; songs normally play as plain audio. The cover sits on top, like the app. */}
         <div className="np-video-host" ref={player.attachHost} aria-hidden />
         {track ? (
-          <img
-            key={track.id}
-            className="np-cover"
-            src={track.thumbnailUrl ?? `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`}
-            alt=""
-            onError={(event) => {
-              const fallback = `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`
-              if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback
-            }}
-          />
+          <Cover track={track} size="large" className="np-cover" lazy={false} />
         ) : (
           <div className="np-video-empty">Pick a song to start.</div>
         )}
@@ -210,10 +255,12 @@ export function NowPlaying() {
           </div>
         </>
       )}
+      </div>
 
+      <div className="np-side">
       <div className="np-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'up-next'} onClick={() => setTab('up-next')}>
-          Up next
+          Up next{upcoming.length > 0 && <span className="tab-count num">{upcoming.length}</span>}
         </button>
         <button role="tab" aria-selected={tab === 'about'} onClick={() => setTab('about')}>
           Autoplay
@@ -227,14 +274,16 @@ export function NowPlaying() {
           <ol className="queue">
             {upcoming.map((item, offset) => {
               const at = player.index + 1 + offset
+              const starts = startTimes[offset]
               return (
                 <li key={item.key} className={item.auto ? 'is-auto' : undefined}>
                   <button className="queue-main" onClick={() => player.jumpTo(at)}>
-                    <img src={art(item.track.thumbnailUrl, item.track.id, "small")} alt="" loading="lazy" />
-                    <span>
+                    <Cover track={item.track} className="queue-art" />
+                    <span className="queue-text">
                       <span className="queue-title">{identify(item.track).cleanTitle}</span>
-                      <span className="queue-sub">{displayArtist(item.track)}</span>
+                      <span className="queue-sub">{displayArtist(item.track)}{item.auto ? ', picked for you' : ''}</span>
                     </span>
+                    <span className="queue-at num" title="Starts at">{starts ?? '—'}</span>
                   </button>
                   <button className="icon-button ghost" aria-label="Remove from queue" onClick={() => player.removeAt(at)}>
                     <Icon name="close" size={16} />
@@ -265,6 +314,7 @@ export function NowPlaying() {
           </p>
         </div>
       )}
+      </div>
     </aside>
   )
 }

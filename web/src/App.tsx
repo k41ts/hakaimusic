@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
-import { BottomNav, Sidebar } from './components/Chrome.tsx'
+import { BottomNav, Sidebar, TopBar } from './components/Chrome.tsx'
+import { useCoverAccent } from './lib/coverHue.ts'
+import { DialogHost } from './state/dialog.tsx'
 import { NowPlaying, PlayerBar } from './components/Player.tsx'
 import { Library, RemoteCollectionPage, UserPlaylistPage } from './pages/Collections.tsx'
 import { Home } from './pages/Home.tsx'
@@ -11,6 +13,7 @@ import { Toaster } from './state/toast.tsx'
 export function App() {
   const location = useLocation()
   const player = usePlayer()
+  useCoverAccent(player.current?.id)
 
   // New page, top of the page — and close the mobile sheet if a link inside it was followed.
   useEffect(() => {
@@ -18,7 +21,8 @@ export function App() {
   }, [location.pathname])
 
   return (
-    <div className={`shell${player.current ? ' has-track' : ''}`}>
+    <div className={`shell${player.current ? ' has-track' : ''}${player.expanded ? ' is-theatre' : ''}`}>
+      <TopBar />
       <Sidebar />
       <main className="main">
         <Routes>
@@ -35,6 +39,7 @@ export function App() {
       <PlayerBar />
       <BottomNav />
       <Toaster />
+      <DialogHost />
     </div>
   )
 }
