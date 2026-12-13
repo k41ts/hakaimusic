@@ -1,0 +1,270 @@
+import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { art, formatTime } from '../lib/format.ts'
+import { displayArtist, identify } from '../lib/identity.ts'
+import { usePlayer } from '../state/player.tsx'
+import { useSession } from '../state/session.tsx'
+import { Icon } from './Icon.tsx'
+import { TrackMenu } from './TrackMenu.tsx'
+
+function Seek({ compact }: { compact?: boolean }) {
+  const player = usePlayer()
+  const [drag, setDrag] = useState<number | null>(null)
+  // Refs, not state: pointerup can arrive before the re-render that would carry the new value.
+  const pointerDown = useRef(false)
+  const pending = useRef<number | null>(null)
+  const commit = () => {
+    if (pending.current !== null) player.seek(pending.current)
+    pending.current = null
+    pointerDown.current = false
+    setDrag(null)
+  }
+  const value = drag ?? player.position
+  const max = Math.max(player.duration, 1)
+  return (
+    <div className={`seek${compact ? ' is-compact' : ''}`}>
+      {!compact && <span className="time">{formatTime(value)}</span>}
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={1}
+        value={Math.min(value, max)}
+        aria-label="Seek"
+        aria-valuetext={`${formatTime(value)} of ${formatTime(player.duration)}`}
+        style={{ ['--fill' as string]: `${(Math.min(value, max) / max) * 100}%` }}
+        onPointerDown={() => {
+          pointerDown.current = true
+        }}
+        onChange={(event) => {
+          const next = Number(event.target.value)
+          if (pointerDown.current) {
+            pending.current = next
+            setDrag(next)
+          } else {
+            player.seek(next) // keyboard: every step is a seek
+          }
+        }}
+        onPointerUp={commit}
+        onPointerCancel={commit}
+        onLostPointerCapture={commit}
+      />
+      {!compact && <span className="time">{formatTime(player.duration)}</span>}
+    </div>
+  )
+}
+
+function Transport({ large }: { large?: boolean }) {
+  const player = usePlayer()
+  const size = large ? 28 : 20
+  return (
+    <div className={`transport${large ? ' is-large' : ''}`}>
+      <button
+        className={`icon-button ghost${player.shuffle ? ' is-on' : ''}`}
+        aria-pressed={player.shuffle}
+        aria-label="Shuffle"
+        onClick={player.toggleShuffle}
+      >
+        <Icon name="shuffle" size={size - 2} />
+      </button>
+      <button className="icon-button ghost" aria-label="Previous" onClick={player.previous}>
+        <Icon name="prev" size={size} />
+      </button>
+      <button className="play-button" aria-label={player.playing ? 'Pause' : 'Play'} onClick={player.toggle} disabled={!player.current}>
+        {player.buffering && !player.playing ? <span className="spinner" /> : <Icon name={player.playing ? 'pause' : 'play'} size={size} />}
+      </button>
+      <button className="icon-button ghost" aria-label="Next" onClick={player.next}>
+        <Icon name="next" size={size} />
+      </button>
+      <button
+        className={`icon-button ghost repeat${player.repeat !== 'off' ? ' is-on' : ''}`}
+        aria-label={`Repeat: ${player.repeat}`}
+        onClick={player.cycleRepeat}
+      >
+        <Icon name="repeat" size={size - 2} />
+        {player.repeat === 'one' && <span className="repeat-one">1</span>}
+      </button>
+    </div>
+  )
+}
+
+function Volume() {
+  const player = usePlayer()
+  const level = player.muted ? 0 : player.volume
+  return (
+    <div className="volume">
+      <button className="icon-button ghost" aria-label={player.muted ? 'Unmute' : 'Mute'} onClick={player.toggleMute}>
+        <Icon name={level === 0 ? 'mute' : 'volume'} />
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        value={level}
+        aria-label="Volume"
+        style={{ ['--fill' as string]: `${level}%` }}
+        onChange={(event) => player.setVolume(Number(event.target.value))}
+      />
+    </div>
+  )
+}
+
+/** Desktop bottom bar; on mobile it collapses to the mini player above the tab bar. */
+export function PlayerBar() {
+  const player = usePlayer()
+  const track = player.current
+  if (!track) return <footer className="player-bar is-empty" />
+  const identity = identify(track)
+  return (
+    <footer className="player-bar">
+      <div className="pb-now" onClick={() => player.setExpanded(true)}>
+        <img className="pb-art" src={art(track.thumbnailUrl, track.id, "small")} alt="" />
+        <div className="pb-text">
+          <span className="pb-title">{identity.cleanTitle}</span>
+          <span className="pb-sub">{displayArtist(track)}</span>
+        </div>
+      </div>
+      <div className="pb-center">
+        <Transport />
+        <Seek />
+      </div>
+      <div className="pb-right">
+        <Volume />
+      </div>
+      <div className="pb-mobile">
+        <button className="play-button small" aria-label={player.playing ? 'Pause' : 'Play'} onClick={player.toggle}>
+          <Icon name={player.playing ? 'pause' : 'play'} size={20} />
+        </button>
+        <button className="icon-button ghost" aria-label="Next" onClick={player.next}>
+          <Icon name="next" />
+        </button>
+      </div>
+      <div className="pb-progress" style={{ width: `${(player.position / Math.max(player.duration, 1)) * 100}%` }} />
+    </footer>
+  )
+}
+
+/**
+ * Hosts the YouTube player. Desktop: the right-hand column. Mobile: a full-screen sheet.
+ * The element is never unmounted, so the iframe is never reloaded by a layout change.
+ */
+export function NowPlaying() {
+  const player = usePlayer()
+  const session = useSession()
+  const [tab, setTab] = useState<'up-next' | 'about'>('up-next')
+  const track = player.current
+  const identity = track ? identify(track) : null
+  const upcoming = player.queue.slice(player.index + 1)
+
+  return (
+    <aside className={`now-playing${player.expanded ? ' is-expanded' : ''}${track ? '' : ' is-idle'}`} aria-label="Now playing">
+      <div className="np-top">
+        <button className="icon-button ghost np-collapse" aria-label="Close now playing" onClick={() => player.setExpanded(false)}>
+          <Icon name="down" size={26} />
+        </button>
+        <span className="np-label">Now playing</span>
+        {track && player.engine === 'embed' && (
+          <span className="np-engine" title="This song is playing through YouTube's player, which can show ads">
+            YouTube player
+          </span>
+        )}
+      </div>
+
+      <div className="np-video">
+        {/* Host for the opt-in YouTube fallback only; songs normally play as plain audio. The cover sits on top, like the app. */}
+        <div className="np-video-host" ref={player.attachHost} aria-hidden />
+        {track ? (
+          <img
+            key={track.id}
+            className="np-cover"
+            src={track.thumbnailUrl ?? `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`}
+            alt=""
+            onError={(event) => {
+              const fallback = `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`
+              if (event.currentTarget.src !== fallback) event.currentTarget.src = fallback
+            }}
+          />
+        ) : (
+          <div className="np-video-empty">Pick a song to start.</div>
+        )}
+      </div>
+
+      {track && identity && (
+        <>
+          <div className="np-meta">
+            <div className="np-titles">
+              <h2 className="np-title">{identity.cleanTitle}</h2>
+              {track.channelId ? (
+                <Link className="np-artist" to={`/channel/${track.channelId}`} onClick={() => player.setExpanded(false)}>
+                  {displayArtist(track)}
+                </Link>
+              ) : (
+                <span className="np-artist">{displayArtist(track)}</span>
+              )}
+            </div>
+            <TrackMenu track={track} />
+          </div>
+          <div className="np-controls">
+            <Seek />
+            <Transport large />
+          </div>
+        </>
+      )}
+
+      <div className="np-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'up-next'} onClick={() => setTab('up-next')}>
+          Up next
+        </button>
+        <button role="tab" aria-selected={tab === 'about'} onClick={() => setTab('about')}>
+          Autoplay
+        </button>
+      </div>
+
+      {tab === 'up-next' ? (
+        upcoming.length === 0 ? (
+          <p className="np-empty">{player.autoplay ? 'Similar songs will be added when this one ends.' : 'Nothing queued.'}</p>
+        ) : (
+          <ol className="queue">
+            {upcoming.map((item, offset) => {
+              const at = player.index + 1 + offset
+              return (
+                <li key={item.key} className={item.auto ? 'is-auto' : undefined}>
+                  <button className="queue-main" onClick={() => player.jumpTo(at)}>
+                    <img src={art(item.track.thumbnailUrl, item.track.id, "small")} alt="" loading="lazy" />
+                    <span>
+                      <span className="queue-title">{identify(item.track).cleanTitle}</span>
+                      <span className="queue-sub">{displayArtist(item.track)}</span>
+                    </span>
+                  </button>
+                  <button className="icon-button ghost" aria-label="Remove from queue" onClick={() => player.removeAt(at)}>
+                    <Icon name="close" size={16} />
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        )
+      ) : (
+        <div className="np-about">
+          <label className="switch">
+            <input type="checkbox" checked={player.autoplay} onChange={(e) => player.setAutoplay(e.target.checked)} />
+            <span>Keep playing similar songs when the queue runs out</span>
+          </label>
+          <p>
+            {session.user
+              ? 'Picks lean toward artists you finish songs by, and skip anything you marked “Not interested”.'
+              : 'Sign in and picks will lean toward what you actually listen to.'}
+          </p>
+          <label className="switch">
+            <input type="checkbox" checked={player.allowEmbed} onChange={(e) => player.setAllowEmbed(e.target.checked)} />
+            <span>Use the YouTube player when a song won't stream</span>
+          </label>
+          <p>
+            Songs normally play as plain audio, with no ads. With this on, a song that can't stream plays through
+            YouTube's own player instead, which can show ads. Off, that song is skipped.
+          </p>
+        </div>
+      )}
+    </aside>
+  )
+}

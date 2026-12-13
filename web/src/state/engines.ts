@@ -1,0 +1,236 @@
+/**
+ * The two ways the web app can make sound, behind one shape — the web twin of the Android app's
+ * ExoPlayer / WebView engine pair behind one media session.
+ *
+ * - AudioEngine (default): a plain `<audio>` element fed by `/api/stream`. No YouTube player is
+ *   involved, so there is nothing to show an ad in. It is also what lets a phone keep playing with
+ *   the screen locked, and it gives the browser a real media session.
+ * - EmbedEngine (fallback, off unless the user turns it on): the YouTube IFrame player. It can play
+ *   things the stream resolver cannot, but YouTube may put ads in it.
+ */
+
+export type EngineKind = 'audio' | 'embed'
+
+export interface EngineEvents {
+  onPlaying: (kind: EngineKind) => void
+  onPaused: (kind: EngineKind) => void
+  onBuffering: (kind: EngineKind) => void
+  onEnded: (kind: EngineKind) => void
+  /** `code` is the IFrame error number, or the MediaError code for audio. */
+  onError: (kind: EngineKind, code: number) => void
+}
+
+export interface Engine {
+  readonly kind: EngineKind
+  load(videoId: string, autoplay: boolean): void
+  play(): void
+  pause(): void
+  /** Silence and forget the current item (used when the other engine takes over). */
+  stop(): void
+  seek(seconds: number): void
+  setVolume(percent: number): void
+  setMuted(muted: boolean): void
+  time(): number
+  duration(): number
+}
+
+export const streamUrl = (videoId: string, attempt = 0) =>
+  `/api/stream?id=${encodeURIComponent(videoId)}${attempt ? `&a=${attempt}` : ''}`
+
+export class AudioEngine implements Engine {
+  readonly kind = 'audio' as const
+  private readonly audio: HTMLAudioElement
+  private stopped = true
+
+  constructor(events: EngineEvents) {
+    const audio = new Audio()
+    audio.preload = 'auto'
+    this.audio = audio
+    audio.addEventListener('playing', () => events.onPlaying('audio'))
+    audio.addEventListener('pause', () => {
+      // `pause` also fires at the end and on stop(); only a real pause is reported as one.
+      if (!audio.ended && !this.stopped) events.onPaused('audio')
+    })
+    audio.addEventListener('waiting', () => events.onBuffering('audio'))
+    audio.addEventListener('ended', () => events.onEnded('audio'))
+    audio.addEventListener('error', () => {
+      if (!this.stopped && audio.error) events.onError('audio', audio.error.code)
+    })
+  }
+
+  load(videoId: string, autoplay: boolean, attempt = 0) {
+    this.stopped = false
+    this.audio.src = streamUrl(videoId, attempt)
+    if (autoplay) this.play()
+  }
+
+  /** Same element, fresh request — for a retry after a transient failure. */
+  reload(videoId: string, attempt: number) {
+    const at = this.audio.currentTime
+    this.load(videoId, true, attempt)
+    if (at > 0) this.audio.currentTime = at
+  }
+
+  play() {
+    this.audio.play().catch((error: DOMException) => {
+      // Autoplay refused (no user gesture yet): stay paused, the next tap will start it. Any other
+      // failure surfaces through the element's own `error` event.
+      if (error.name === 'NotAllowedError') this.audio.dispatchEvent(new Event('pause'))
+    })
+  }
+
+  pause() {
+    this.audio.pause()
+  }
+
+  stop() {
+    this.stopped = true
+    this.audio.pause()
+    this.audio.removeAttribute('src')
+    this.audio.load()
+  }
+
+  seek(seconds: number) {
+    this.audio.currentTime = seconds
+  }
+
+  setVolume(percent: number) {
+    this.audio.volume = Math.max(0, Math.min(1, percent / 100))
+  }
+
+  setMuted(muted: boolean) {
+    this.audio.muted = muted
+  }
+
+  time() {
+    return this.audio.currentTime || 0
+  }
+
+  duration() {
+    return Number.isFinite(this.audio.duration) ? this.audio.duration : 0
+  }
+}
+
+// --- IFrame player -------------------------------------------------------------------------------
+
+declare global {
+  interface Window {
+    YT?: typeof YT
+    onYouTubeIframeAPIReady?: () => void
+  }
+}
+
+let apiPromise: Promise<typeof YT> | null = null
+function loadYouTubeApi(): Promise<typeof YT> {
+  if (window.YT?.Player) return Promise.resolve(window.YT)
+  apiPromise ??= new Promise((resolve, reject) => {
+    window.onYouTubeIframeAPIReady = () => resolve(window.YT!)
+    const script = document.createElement('script')
+    script.src = 'https://www.youtube.com/iframe_api'
+    script.async = true
+    script.onerror = () => {
+      apiPromise = null
+      reject(new Error('iframe api failed to load'))
+    }
+    document.head.appendChild(script)
+  })
+  return apiPromise
+}
+
+export class EmbedEngine implements Engine {
+  readonly kind = 'embed' as const
+  private player: YT.Player | null = null
+  private ready = false
+  /** A load that arrived before the player was ready. */
+  private pending: { id: string; autoplay: boolean } | null = null
+  private volume = 80
+  private stopped = true
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly events: EngineEvents,
+  ) {}
+
+  private async ensure() {
+    if (this.player) return
+    const YTApi = await loadYouTubeApi()
+    if (this.player) return
+    const mount = document.createElement('div')
+    this.host.replaceChildren(mount)
+    this.player = new YTApi.Player(mount, {
+      width: '100%',
+      height: '100%',
+      host: 'https://www.youtube-nocookie.com',
+      playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0, origin: window.location.origin },
+      events: {
+        onReady: () => {
+          this.ready = true
+          this.player?.setVolume(this.volume)
+          if (this.pending) {
+            const { id, autoplay } = this.pending
+            this.pending = null
+            this.load(id, autoplay)
+          }
+        },
+        onStateChange: (event) => {
+          if (this.stopped) return
+          const state = event.data
+          if (state === YTApi.PlayerState.PLAYING) this.events.onPlaying('embed')
+          else if (state === YTApi.PlayerState.PAUSED) this.events.onPaused('embed')
+          else if (state === YTApi.PlayerState.BUFFERING) this.events.onBuffering('embed')
+          else if (state === YTApi.PlayerState.ENDED) this.events.onEnded('embed')
+        },
+        onError: (event) => {
+          if (!this.stopped) this.events.onError('embed', event.data)
+        },
+      },
+    })
+  }
+
+  load(videoId: string, autoplay: boolean) {
+    this.stopped = false
+    if (!this.ready || !this.player) {
+      this.pending = { id: videoId, autoplay }
+      void this.ensure()
+      return
+    }
+    if (autoplay) this.player.loadVideoById(videoId)
+    else this.player.cueVideoById(videoId)
+  }
+
+  play() {
+    this.player?.playVideo()
+  }
+
+  pause() {
+    this.player?.pauseVideo()
+  }
+
+  stop() {
+    this.stopped = true
+    this.pending = null
+    this.player?.stopVideo?.()
+  }
+
+  seek(seconds: number) {
+    this.player?.seekTo(seconds, true)
+  }
+
+  setVolume(percent: number) {
+    this.volume = percent
+    this.player?.setVolume?.(percent)
+  }
+
+  setMuted(muted: boolean) {
+    if (muted) this.player?.mute?.()
+    else this.player?.unMute?.()
+  }
+
+  time() {
+    return this.player?.getCurrentTime?.() ?? 0
+  }
+
+  duration() {
+    return this.player?.getDuration?.() ?? 0
+  }
+}

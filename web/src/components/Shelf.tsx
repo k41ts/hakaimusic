@@ -1,0 +1,69 @@
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { art } from '../lib/format.ts'
+import { displayArtist, identify } from '../lib/identity.ts'
+import type { Track } from '../lib/types.ts'
+import { usePlayer } from '../state/player.tsx'
+import { Icon } from './Icon.tsx'
+import { TrackMenu } from './TrackMenu.tsx'
+
+export function Shelf({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="shelf">
+      <header className="shelf-head">
+        <h2>{title}</h2>
+        {subtitle && <p>{subtitle}</p>}
+      </header>
+      <div className="shelf-row">{children}</div>
+    </section>
+  )
+}
+
+export function TrackCard({ track, list, position, recommended }: { track: Track; list: Track[]; position: number; recommended?: boolean }) {
+  const player = usePlayer()
+  const active = player.current?.id === track.id
+  const identity = identify(track)
+  return (
+    <article className={`card${active ? ' is-active' : ''}`}>
+      <button className="card-hit" onClick={() => (active ? player.toggle() : player.playTracks(list, position))}>
+        <span className="card-art">
+          <img src={art(track.thumbnailUrl, track.id)} alt="" loading="lazy" />
+          <span className="card-play" aria-hidden>
+            <Icon name={active && player.playing ? 'pause' : 'play'} size={22} />
+          </span>
+        </span>
+        <span className="card-title">{identity.cleanTitle}</span>
+        <span className="card-sub">{displayArtist(track)}</span>
+      </button>
+      <div className="card-menu">
+        <TrackMenu track={track} recommended={recommended} />
+      </div>
+    </article>
+  )
+}
+
+export function CollectionCard({ to, title, subtitle, image, round }: { to: string; title: string; subtitle?: string | null; image?: string | null; round?: boolean }) {
+  return (
+    <Link className="card card-hit" to={to}>
+      <span className={`card-art${round ? ' is-round' : ''}`}>{image ? <img src={image} alt="" loading="lazy" /> : <span className="card-blank" />}</span>
+      <span className="card-title">{title}</span>
+      {subtitle && <span className="card-sub">{subtitle}</span>}
+    </Link>
+  )
+}
+
+export function SkeletonShelf() {
+  return (
+    <div className="shelf" aria-hidden>
+      <div className="skeleton skeleton-title" />
+      <div className="shelf-row">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div className="card" key={i}>
+            <div className="skeleton card-art" />
+            <div className="skeleton skeleton-line" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

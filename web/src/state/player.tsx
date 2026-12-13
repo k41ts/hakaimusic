@@ -1,0 +1,599 @@
+/**
+ * Playback for the web app: a queue, driven through one of two engines (see engines.ts).
+ *
+ * Direct audio is the default and the only engine that runs unless the user opts in to the
+ * YouTube player fallback, because the embed is where ads come from. When direct audio fails for a
+ * track it is retried once, then another upload of the same song is tried, then (only if allowed)
+ * the embed, and otherwise the track is skipped with a message.
+ *
+ * Listening is accumulated the way MediaControllerPlaybackController does it: wall-clock while
+ * actually playing, closed out when the track changes or ends, so a paused track at 3:00 is not
+ * three minutes of listening and a seek does not reset it.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { api } from '../lib/api.ts'
+import { displayArtist, identify } from '../lib/identity.ts'
+import { buildProfile, rank } from '../lib/recommend.ts'
+import type { Track } from '../lib/types.ts'
+import { AudioEngine, EmbedEngine, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
+import { useSession } from './session.tsx'
+import { toast } from './toast.tsx'
+
+export type Repeat = 'off' | 'all' | 'one'
+
+export interface QueueItem {
+  track: Track
+  /** Stable per entry, so the same song queued twice is two rows. */
+  key: string
+  /** Added by autoplay rather than by the user. */
+  auto?: boolean
+}
+
+interface PlayerState {
+  queue: QueueItem[]
+  index: number
+  current: Track | null
+  playing: boolean
+  buffering: boolean
+  position: number
+  duration: number
+  volume: number
+  muted: boolean
+  repeat: Repeat
+  shuffle: boolean
+  autoplay: boolean
+  expanded: boolean
+  /** Which engine is playing the current track. */
+  engine: EngineKind
+  /** Whether the YouTube player may be used when direct audio fails (it can show ads). */
+  allowEmbed: boolean
+  playTracks: (tracks: Track[], startIndex?: number) => void
+  playNext: (track: Track) => void
+  addToQueue: (tracks: Track[]) => void
+  removeAt: (index: number) => void
+  jumpTo: (index: number) => void
+  toggle: () => void
+  next: () => void
+  previous: () => void
+  seek: (seconds: number) => void
+  setVolume: (volume: number) => void
+  toggleMute: () => void
+  cycleRepeat: () => void
+  toggleShuffle: () => void
+  setAutoplay: (on: boolean) => void
+  setAllowEmbed: (on: boolean) => void
+  setExpanded: (on: boolean) => void
+  /** Called once by the panel that hosts the (hidden) embed player. */
+  attachHost: (element: HTMLElement | null) => void
+}
+
+const PlayerContext = createContext<PlayerState | null>(null)
+const STORAGE_KEY = 'hakai.queue.v1'
+const EMBED_KEY = 'hakai.allowEmbed'
+const MAX_FAILURES_IN_ROW = 3
+
+const newKey = () => Math.random().toString(36).slice(2, 10)
+const wrap = (tracks: Track[], auto = false): QueueItem[] => tracks.map((track) => ({ track, key: newKey(), auto }))
+
+function restore(): { queue: QueueItem[]; index: number; volume: number } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return { queue: [], index: -1, volume: 80 }
+    const saved = JSON.parse(raw) as { tracks: Track[]; index: number; volume?: number }
+    const queue = wrap(saved.tracks ?? [])
+    return { queue, index: Math.min(saved.index ?? -1, queue.length - 1), volume: saved.volume ?? 80 }
+  } catch {
+    return { queue: [], index: -1, volume: 80 }
+  }
+}
+
+export function PlayerProvider({ children }: { children: ReactNode }) {
+  const session = useSession()
+  const initial = useMemo(restore, [])
+  const [queue, setQueue] = useState<QueueItem[]>(initial.queue)
+  const [index, setIndex] = useState(initial.index)
+  const [playing, setPlaying] = useState(false)
+  const [buffering, setBuffering] = useState(false)
+  const [position, setPosition] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [volume, setVolumeState] = useState(initial.volume)
+  const [muted, setMuted] = useState(false)
+  const [repeat, setRepeat] = useState<Repeat>('off')
+  const [shuffle, setShuffle] = useState(false)
+  const [autoplay, setAutoplay] = useState(true)
+  const [expanded, setExpanded] = useState(false)
+  const [engine, setEngine] = useState<EngineKind>('audio')
+  const [allowEmbed, setAllowEmbedState] = useState(() => localStorage.getItem(EMBED_KEY) === '1')
+
+  const current = index >= 0 && index < queue.length ? queue[index].track : null
+
+  // Latest values for callbacks the engines hold on to.
+  const live = useRef({ queue, index, repeat, shuffle, current, session, allowEmbed, volume, muted })
+  live.current = { queue, index, repeat, shuffle, current, session, allowEmbed, volume, muted }
+
+  const host = useRef<HTMLElement | null>(null)
+  const audio = useRef<AudioEngine | null>(null)
+  const embed = useRef<EmbedEngine | null>(null)
+  const active = useRef<EngineKind>('audio')
+  /** The id the active engine has loaded, or null when nothing is loaded yet. */
+  const loadedId = useRef<string | null>(null)
+  /** Whether loading the current item should start playback (false right after a page reload). */
+  const shouldPlay = useRef(false)
+  const audioRetries = useRef(0)
+  /** Tracks whose direct audio failed and that the user allowed to play through the embed. */
+  const embedOnly = useRef(new Set<string>())
+  const alternativesTried = useRef(new Set<string>())
+  const failuresInRow = useRef(0)
+  const extending = useRef(false)
+
+  // --- Listening log -----------------------------------------------------------------------------
+  const listening = useRef<{ track: Track; startedAt: number; playedMs: number; since: number | null } | null>(null)
+
+  const flushListening = useCallback((completed: boolean) => {
+    const entry = listening.current
+    if (!entry) return
+    if (entry.since !== null) entry.playedMs += Date.now() - entry.since
+    listening.current = null
+    live.current.session.recordListening(entry.track, entry.startedAt, entry.playedMs, completed)
+  }, [])
+
+  const markPlaying = useCallback((isPlaying: boolean) => {
+    const entry = listening.current
+    if (!entry) return
+    if (isPlaying && entry.since === null) entry.since = Date.now()
+    if (!isPlaying && entry.since !== null) {
+      entry.playedMs += Date.now() - entry.since
+      entry.since = null
+    }
+  }, [])
+
+  // --- Engines -----------------------------------------------------------------------------------
+  const handlers = useRef<EngineEvents | null>(null)
+  const events: EngineEvents = useMemo(
+    () => ({
+      onPlaying: (kind) => handlers.current?.onPlaying(kind),
+      onPaused: (kind) => handlers.current?.onPaused(kind),
+      onBuffering: (kind) => handlers.current?.onBuffering(kind),
+      onEnded: (kind) => handlers.current?.onEnded(kind),
+      onError: (kind, code) => handlers.current?.onError(kind, code),
+    }),
+    [],
+  )
+
+  const getEngine = useCallback(
+    (kind: EngineKind): Engine | null => {
+      if (kind === 'audio') {
+        if (!audio.current) {
+          audio.current = new AudioEngine(events)
+          audio.current.setVolume(live.current.volume)
+          audio.current.setMuted(live.current.muted)
+        }
+        return audio.current
+      }
+      if (!embed.current && host.current) {
+        embed.current = new EmbedEngine(host.current, events)
+        embed.current.setVolume(live.current.volume)
+      }
+      return embed.current
+    },
+    [events],
+  )
+
+  const activeEngine = () => getEngine(active.current)
+
+  /** Loads [track] on the engine it should use, silencing the other one. */
+  const loadTrack = useCallback(
+    (track: Track, play: boolean) => {
+      const kind: EngineKind = embedOnly.current.has(track.id) && live.current.allowEmbed ? 'embed' : 'audio'
+      const other = kind === 'audio' ? embed.current : audio.current
+      other?.stop()
+      active.current = kind
+      setEngine(kind)
+      audioRetries.current = 0
+      loadedId.current = track.id
+      setPosition(0)
+      setDuration((track.durationMs ?? 0) / 1000)
+      if (play) setBuffering(true)
+      getEngine(kind)?.load(track.id, play)
+    },
+    [getEngine],
+  )
+
+  // --- Queue movement ----------------------------------------------------------------------------
+  const advance = useCallback(
+    (direction: 1 | -1, fromEnd: boolean) => {
+      const { queue: q, index: i, repeat: r, shuffle: s } = live.current
+      if (q.length === 0) return
+      if (fromEnd && r === 'one') {
+        const engineNow = getEngine(active.current)
+        engineNow?.seek(0)
+        engineNow?.play()
+        return
+      }
+      let next: number
+      if (s && direction === 1 && q.length > 1) {
+        do next = Math.floor(Math.random() * q.length)
+        while (next === i)
+      } else {
+        next = i + direction
+      }
+      if (next >= q.length) {
+        if (r === 'all') next = 0
+        else {
+          setPlaying(false)
+          return
+        }
+      }
+      if (next < 0) next = 0
+      shouldPlay.current = true
+      if (next === i) {
+        // Same slot (Previous on the first track, repeat-all over one track): the index does not
+        // change, so nothing would reload. Restart in place instead.
+        const engineNow = getEngine(active.current)
+        engineNow?.seek(0)
+        engineNow?.play()
+        return
+      }
+      setIndex(next)
+    },
+    [getEngine],
+  )
+
+  /** Another upload of the same song, swapped into the current slot. */
+  const tryAlternative = useCallback(async (track: Track) => {
+    if (alternativesTried.current.has(track.id)) return false
+    alternativesTried.current.add(track.id)
+    const identity = identify(track)
+    try {
+      const page = await api.search(`${identity.displayArtist ?? displayArtist(track)} ${identity.cleanTitle}`, 'songs')
+      const alternative = page.results
+        .flatMap((r) => (r.kind === 'track' ? [r.track] : []))
+        .find((t) => t.id !== track.id && !alternativesTried.current.has(t.id) && identify(t).songKey === identity.songKey)
+      if (!alternative) return false
+      const at = live.current.index
+      if (live.current.current?.id !== track.id) return false
+      shouldPlay.current = true
+      setQueue((q) => q.map((item, i) => (i === at ? { ...item, track: alternative } : item)))
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+
+  const skipWithMessage = useCallback(
+    (track: Track) => {
+      setBuffering(false)
+      setPlaying(false)
+      // Several songs in a row failing means streaming itself is down, not this upload: stop
+      // instead of walking the whole queue (and autoplay's endless tail) through the proxy.
+      failuresInRow.current += 1
+      if (failuresInRow.current >= MAX_FAILURES_IN_ROW) {
+        failuresInRow.current = 0
+        toast("Songs aren't streaming right now. Try again in a bit.")
+        return
+      }
+      toast(`Couldn't play “${identify(track).cleanTitle}” — skipping`)
+      setTimeout(() => {
+        if (live.current.current?.id === track.id) advance(1, false)
+      }, 900)
+    },
+    [advance],
+  )
+
+  handlers.current = {
+    onPlaying: (kind) => {
+      if (kind !== active.current) return
+      failuresInRow.current = 0
+      setPlaying(true)
+      setBuffering(false)
+      const d = activeEngine()?.duration()
+      if (d) setDuration(d)
+      const track = live.current.current
+      if (track && listening.current?.track.id !== track.id) {
+        flushListening(false)
+        listening.current = { track, startedAt: Date.now(), playedMs: 0, since: null }
+      }
+      markPlaying(true)
+    },
+    onPaused: (kind) => {
+      if (kind !== active.current) return
+      setPlaying(false)
+      setBuffering(false)
+      markPlaying(false)
+    },
+    onBuffering: (kind) => {
+      if (kind === active.current) setBuffering(true)
+    },
+    onEnded: (kind) => {
+      if (kind !== active.current) return
+      markPlaying(false)
+      flushListening(true)
+      advance(1, true)
+    },
+    onError: async (kind, code) => {
+      if (kind !== active.current) return
+      const track = live.current.current
+      if (!track) return
+      markPlaying(false)
+      if (kind === 'audio') {
+        // One fresh request first: most failures are a dropped connection or an expired url.
+        if (audioRetries.current < 1) {
+          audioRetries.current += 1
+          audio.current?.reload(track.id, audioRetries.current)
+          return
+        }
+        if (await tryAlternative(track)) {
+          toast('That upload would not play — playing another upload of it')
+          return
+        }
+        if (live.current.allowEmbed && host.current) {
+          embedOnly.current.add(track.id)
+          toast('Using the YouTube player for this one — it may show ads')
+          loadTrack(track, true)
+          return
+        }
+        skipWithMessage(track)
+        return
+      }
+      // Embed: 100 = removed/private, 101/150 = embedding disabled.
+      if ((code === 100 || code === 101 || code === 150) && (await tryAlternative(track))) return
+      skipWithMessage(track)
+    },
+  }
+
+  const attachHost = useCallback((element: HTMLElement | null) => {
+    host.current = element
+  }, [])
+
+  // Load whatever the queue points at. After a page reload nothing loads until the first play,
+  // so opening the site costs no audio bandwidth.
+  useEffect(() => {
+    if (!current) return
+    if (loadedId.current === current.id) return
+    flushListening(false)
+    if (!shouldPlay.current) {
+      setDuration((current.durationMs ?? 0) / 1000)
+      return
+    }
+    loadTrack(current, true)
+  }, [current, flushListening, loadTrack])
+
+  // Position ticks only while playing; the lock screen gets the same position.
+  useEffect(() => {
+    if (!playing) return
+    const timer = setInterval(() => {
+      const e = getEngine(active.current)
+      if (!e) return
+      const t = e.time()
+      const d = e.duration()
+      setPosition(t)
+      if (d) setDuration(d)
+      if ('mediaSession' in navigator && d > 0 && t <= d) {
+        try {
+          navigator.mediaSession.setPositionState({ duration: d, position: t, playbackRate: 1 })
+        } catch {
+          /* older browsers */
+        }
+      }
+    }, 500)
+    return () => clearInterval(timer)
+  }, [playing, getEngine])
+
+  // Close the listening entry once, when the page is really going away — not on every tab switch,
+  // which would split one listen into several partial events in the log Android reads too. The
+  // write lands in Firestore's IndexedDB queue and goes up on the next load if the page dies first.
+  useEffect(() => {
+    const onPageHide = () => {
+      markPlaying(false)
+      flushListening(false)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
+  }, [flushListening, markPlaying])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ tracks: queue.slice(0, 200).map((q) => q.track), index, volume }))
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [queue, index, volume])
+
+  // Autoplay: when the end of the queue is near, extend it from the current track's related list.
+  useEffect(() => {
+    if (!autoplay || !current || repeat !== 'off' || extending.current) return
+    if (index < queue.length - 2) return
+    extending.current = true
+    api
+      .related(current.id)
+      .then(({ tracks }) => {
+        const { session: s, queue: q } = live.current
+        const profile = buildProfile(s.events, s.notInterested)
+        const exclude = new Set(q.map((item) => item.track.id))
+        const picks = rank(tracks, profile, { exclude, perArtist: 2, limit: 10, novelOnly: false })
+        if (picks.length) setQueue((items) => [...items, ...wrap(picks, true)])
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        extending.current = false
+      })
+  }, [autoplay, current, index, queue.length, repeat])
+
+  // --- Media Session: lock screen / headset controls -------------------------------------------
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !current) return
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: identify(current).cleanTitle,
+      artist: displayArtist(current),
+      album: 'HakaiMusic',
+      artwork: current.thumbnailUrl ? [{ src: current.thumbnailUrl, sizes: '480x360', type: 'image/jpeg' }] : [],
+    })
+  }, [current])
+
+  const actions = useMemo(
+    () => ({
+      toggle: () => {
+        const track = live.current.current
+        if (!track) return
+        if (loadedId.current !== track.id) {
+          shouldPlay.current = true
+          loadTrack(track, true)
+          return
+        }
+        const e = getEngine(active.current)
+        if (playing) e?.pause()
+        else {
+          shouldPlay.current = true
+          e?.play()
+        }
+      },
+      next: () => {
+        flushListening(false)
+        advance(1, false)
+      },
+      previous: () => {
+        // Like the Android app: past 3 s, restart; otherwise go back.
+        const e = getEngine(active.current)
+        if ((e?.time() ?? 0) > 3) e?.seek(0)
+        else {
+          flushListening(false)
+          advance(-1, false)
+        }
+      },
+      seek: (seconds: number) => {
+        getEngine(active.current)?.seek(seconds)
+        setPosition(seconds)
+      },
+    }),
+    [advance, flushListening, getEngine, loadTrack, playing],
+  )
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ['play', () => actions.toggle()],
+      ['pause', () => actions.toggle()],
+      ['nexttrack', () => actions.next()],
+      ['previoustrack', () => actions.previous()],
+      ['seekto', (details) => details.seekTime !== undefined && actions.seek(details.seekTime)],
+    ]
+    for (const [action, handler] of handlers) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler)
+      } catch {
+        /* unsupported action */
+      }
+    }
+    navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+  }, [actions, playing])
+
+  // Keyboard: space to play/pause, shift+arrows to skip, unless typing.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement
+      if (target.closest('input, textarea, [contenteditable="true"]')) return
+      if (event.code === 'Space' && !target.closest('button, a')) {
+        event.preventDefault()
+        actions.toggle()
+      } else if (event.code === 'ArrowRight' && event.shiftKey) actions.next()
+      else if (event.code === 'ArrowLeft' && event.shiftKey) actions.previous()
+      else if (event.key === 'Escape') setExpanded(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [actions])
+
+  const value: PlayerState = {
+    queue,
+    index,
+    current,
+    playing,
+    buffering,
+    position,
+    duration,
+    volume,
+    muted,
+    repeat,
+    shuffle,
+    autoplay,
+    expanded,
+    engine,
+    allowEmbed,
+    ...actions,
+    playTracks: (tracks, startIndex = 0) => {
+      if (tracks.length === 0) return
+      flushListening(false)
+      shouldPlay.current = true
+      loadedId.current = null
+      setQueue(wrap(tracks))
+      setIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)))
+    },
+    playNext: (track) => {
+      setQueue((q) => {
+        if (q.length === 0) {
+          shouldPlay.current = true
+          setIndex(0)
+          return wrap([track])
+        }
+        const copy = [...q]
+        copy.splice(index + 1, 0, ...wrap([track]))
+        return copy
+      })
+      toast('Playing next')
+    },
+    addToQueue: (tracks) => {
+      setQueue((q) => {
+        if (q.length === 0) {
+          shouldPlay.current = true
+          setIndex(0)
+        }
+        // User-added tracks go before the autoplay tail, the way Spotify does it.
+        const firstAuto = q.findIndex((item, i) => i > index && item.auto)
+        if (firstAuto === -1) return [...q, ...wrap(tracks)]
+        return [...q.slice(0, firstAuto), ...wrap(tracks), ...q.slice(firstAuto)]
+      })
+      toast(tracks.length === 1 ? 'Added to queue' : `Added ${tracks.length} to queue`)
+    },
+    removeAt: (at) => {
+      if (at === index) return
+      setQueue((q) => q.filter((_, i) => i !== at))
+      if (at < index) setIndex((i) => i - 1)
+    },
+    jumpTo: (at) => {
+      flushListening(false)
+      shouldPlay.current = true
+      setIndex(at)
+    },
+    setVolume: (v) => {
+      setVolumeState(v)
+      audio.current?.setVolume(v)
+      embed.current?.setVolume(v)
+      if (v > 0 && muted) {
+        audio.current?.setMuted(false)
+        embed.current?.setMuted(false)
+        setMuted(false)
+      }
+    },
+    toggleMute: () => {
+      audio.current?.setMuted(!muted)
+      embed.current?.setMuted(!muted)
+      setMuted(!muted)
+    },
+    cycleRepeat: () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
+    toggleShuffle: () => setShuffle((s) => !s),
+    setAutoplay,
+    setAllowEmbed: (on) => {
+      localStorage.setItem(EMBED_KEY, on ? '1' : '0')
+      setAllowEmbedState(on)
+    },
+    setExpanded,
+    attachHost,
+  }
+
+  return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
+}
+
+export function usePlayer(): PlayerState {
+  const state = useContext(PlayerContext)
+  if (!state) throw new Error('usePlayer outside PlayerProvider')
+  return state
+}

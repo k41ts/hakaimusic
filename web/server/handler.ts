@@ -1,0 +1,124 @@
+/**
+ * The one HTTP entry point the client talks to: `/api/yt?op=…`. Shared by the Vercel function in
+ * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
+ */
+import { innertube, suggestions, UpstreamError } from './innertube.ts'
+import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
+import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
+
+const FILTER_PARAMS: Record<SearchFilter, string | null> = {
+  all: null,
+  songs: 'EgIQAQ==',
+  playlists: 'EgIQAw==',
+  channels: 'EgIQAg==',
+}
+const CHANNEL_VIDEOS_PARAMS = 'EgZ2aWRlb3M='
+
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
+const PLAYLIST_ID = /^[A-Za-z0-9_-]{2,64}$/
+const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/
+const MAX_QUERY = 200
+const MAX_TOKEN = 4096
+
+class BadRequest extends Error {}
+
+function param(url: URL, name: string, max = MAX_QUERY): string | null {
+  const value = url.searchParams.get(name)?.trim()
+  if (!value) return null
+  if (value.length > max) throw new BadRequest(`${name} too long`)
+  return value
+}
+
+function required(url: URL, name: string, pattern?: RegExp): string {
+  const value = param(url, name)
+  if (!value) throw new BadRequest(`missing ${name}`)
+  if (pattern && !pattern.test(value)) throw new BadRequest(`bad ${name}`)
+  return value
+}
+
+async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
+  const op = url.searchParams.get('op')
+  const continuation = param(url, 'continuation', MAX_TOKEN)
+
+  switch (op) {
+    case 'search': {
+      const q = required(url, 'q')
+      const filter = (url.searchParams.get('filter') ?? 'all') as SearchFilter
+      if (!(filter in FILTER_PARAMS)) throw new BadRequest('bad filter')
+      const params = FILTER_PARAMS[filter]
+      const raw = continuation
+        ? await innertube('search', { continuation })
+        : await innertube('search', { query: q, ...(params ? { params } : {}) })
+      const page: SearchPage = { results: parseResults(raw), continuation: findContinuation(raw) }
+      return { body: page, maxAge: 600 }
+    }
+    case 'suggest': {
+      const q = required(url, 'q')
+      return { body: await suggestions(q), maxAge: 3600 }
+    }
+    case 'related': {
+      const id = required(url, 'id', VIDEO_ID)
+      const raw = continuation
+        ? await innertube('next', { continuation })
+        : await innertube('next', { videoId: id })
+      const tracks = parseTracks(raw).filter((t) => t.id !== id)
+      return { body: { tracks, continuation: findContinuation(raw) }, maxAge: 3600 }
+    }
+    case 'playlist': {
+      const id = required(url, 'id', PLAYLIST_ID)
+      const browseId = id.startsWith('VL') ? id : `VL${id}`
+      const raw = continuation
+        ? await innertube('browse', { continuation })
+        : await innertube('browse', { browseId })
+      const collection: RemoteCollection = {
+        id,
+        title: continuation ? null : headerTitle(raw),
+        thumbnailUrl: continuation ? null : headerThumbnail(raw),
+        tracks: parseTracks(raw),
+        continuation: findContinuation(raw),
+      }
+      return { body: collection, maxAge: 1800 }
+    }
+    case 'channel': {
+      const id = required(url, 'id', CHANNEL_ID)
+      const raw = continuation
+        ? await innertube('browse', { continuation })
+        : await innertube('browse', { browseId: id, params: CHANNEL_VIDEOS_PARAMS })
+      const collection: RemoteCollection = {
+        id,
+        title: continuation ? null : headerTitle(raw),
+        thumbnailUrl: continuation ? null : headerThumbnail(raw),
+        tracks: parseTracks(raw),
+        continuation: findContinuation(raw),
+      }
+      return { body: collection, maxAge: 1800 }
+    }
+    default:
+      throw new BadRequest('unknown op')
+  }
+}
+
+function json(body: unknown, status: number, maxAge = 0): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      // The CDN holds identical queries; browsers keep them briefly.
+      'Cache-Control': maxAge > 0 ? `public, max-age=60, s-maxage=${maxAge}, stale-while-revalidate=${maxAge}` : 'no-store',
+    },
+  })
+}
+
+export async function handle(request: Request): Promise<Response> {
+  if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+  try {
+    const { body, maxAge } = await route(new URL(request.url))
+    return json(body, 200, maxAge)
+  } catch (error) {
+    if (error instanceof BadRequest) return json({ error: error.message }, 400)
+    if (error instanceof UpstreamError) return json({ error: 'upstream refused' }, 502)
+    if (error instanceof Error && error.name === 'TimeoutError') return json({ error: 'upstream timeout' }, 504)
+    console.error('yt handler failed', error)
+    return json({ error: 'internal error' }, 500)
+  }
+}

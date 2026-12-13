@@ -36,7 +36,7 @@ cd E:/coding/personal/HakaiMusic && ./gradlew :app:installDebug && adb shell am 
 presentation/  Compose screens, view models, navigation, theme
 domain/        models, repository interfaces — no Android imports
 data/          Room entities/DAOs, repository implementations, mappers
-source/        MediaSource abstraction; youtube/ (InnerTube) and fake/ (tests only)
+source/        MediaSource abstraction; youtube/ (InnerTube), lyrics/ (LRCLIB), fake/ (tests only)
 playback/      MediaLibraryService, PlayerManager, engines, WebView bridge
 download/      resolver, WorkManager worker, storage
 core/          network, config, logging, error model, utils
@@ -61,11 +61,34 @@ On current YouTube the WEB player response is cipher-only — verified on device
 is played by the WebView engine, while ExoPlayer serves local files and downloads. The measurements
 behind that are in [`docs/reference/playback.md`](docs/reference/playback.md) §7.
 
+Volume belongs to one place, `playback/loudness/VolumeController`: it multiplies the track's own
+loudness gain — read from the player response's `playerConfig.audioConfig.loudnessDb` — by the
+ducking factor, so coming back from a duck restores *that track's* level rather than 1.0.
+
+### Lyrics
+
+Synced lyrics are fetched from LRCLIB, matched locally, and cached in Room. Only the parsed title
+and artist leave the device, and only when lyrics are switched on. `LyricsMatcher` is the part that
+matters: a candidate has to identify as this song before its quality is scored at all, because a
+well-made sheet for the wrong song outscores a rough one for the right song every time.
+
+Titles in kana, hangul and Cyrillic get a Latin reading beside them. Kanji does not — its reading
+needs a dictionary, and guessing it merges songs that are not the same. See
+[`Romanizer`](app/src/main/java/com/hakai/music/domain/recommendation/Romanizer.kt).
+
 ## Privacy
 
 No analytics, no advertising id, no profiling, no ad SDK. Verified against the release dependency
 graph. Library, history and queue never leave the device. Cookies, tokens, authorization headers,
 PO tokens and stream URLs are never logged.
+
+Two things do leave the device, both stated rather than buried:
+
+- **Lyrics lookups** send the parsed track title and artist to LRCLIB, and only while the **Show
+  lyrics** setting is on. No identifier of any kind goes with them, and the answer is cached so the
+  same track is not asked about twice. Turning the setting off stops every request.
+- **Cloud sync**, when the user signs in, and only then. See
+  [`docs/reference/cloud-sync.md`](docs/reference/cloud-sync.md).
 
 ## Documentation
 
@@ -76,6 +99,8 @@ PO tokens and stream URLs are never logged.
 | [`docs/reference/youtube-source.md`](docs/reference/youtube-source.md) | InnerTube endpoints, client identity, headers |
 | [`docs/reference/downloads.md`](docs/reference/downloads.md) | Download pipeline, schema, ffmpeg decision |
 | [`docs/reference/api-inventory.md`](docs/reference/api-inventory.md) | Endpoint inventory: in strings / called / required |
+| [`docs/reference/sonora-comparison.md`](docs/reference/sonora-comparison.md) | Sonora (Rust desktop client) side by side, and which of its ideas are worth taking |
+| [`web/README.md`](web/README.md) | The web client: Vite + React, InnerTube proxy, IFrame playback, same Firestore schema |
 | [`docs/status.md`](docs/status.md) | What is implemented, what is unverified, what is out of scope |
 
 Findings carry confidence labels — **CONFIRMED**, **INFERRED**, **UNKNOWN** — and inferences are
