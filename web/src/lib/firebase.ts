@@ -19,13 +19,16 @@ import {
  */
 const emulator = import.meta.env.DEV && import.meta.env.VITE_FIREBASE_EMULATOR === '1'
 
+/** Env values pasted on Windows can carry a stray `\r`, which breaks the auth iframe URL. */
+const env = (value: unknown) => (typeof value === 'string' ? value.trim() || undefined : undefined)
+
 const config = emulator
   ? { apiKey: 'demo-key', authDomain: 'localhost', projectId: 'demo-hakai', appId: undefined }
   : {
-      apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
-      authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) || 'hkaimsc.firebaseapp.com',
-      projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined) || 'hkaimsc',
-      appId: import.meta.env.VITE_FIREBASE_APP_ID as string | undefined,
+      apiKey: env(import.meta.env.VITE_FIREBASE_API_KEY),
+      authDomain: env(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ?? 'hkaimsc.firebaseapp.com',
+      projectId: env(import.meta.env.VITE_FIREBASE_PROJECT_ID) ?? 'hkaimsc',
+      appId: env(import.meta.env.VITE_FIREBASE_APP_ID),
     }
 
 export const firebaseConfigured = Boolean(config.apiKey)
