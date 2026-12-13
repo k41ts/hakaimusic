@@ -48,7 +48,11 @@ object RendererParser {
         walk(root) { key, value ->
             val result = when (key) {
                 in TRACK_RENDERERS -> parseTrack(value)?.let(SearchResult::TrackResult)
-                LOCKUP_VIEW_MODEL -> parseLockup(value)?.let(SearchResult::TrackResult)
+                LOCKUP_VIEW_MODEL -> if (value.stringOrNull("contentType")?.contains("PLAYLIST") == true) {
+                    parseLockupPlaylist(value)
+                } else {
+                    parseLockup(value)?.let(SearchResult::TrackResult)
+                }
                 PLAYLIST_RENDERER, GRID_PLAYLIST_RENDERER -> parsePlaylist(value)
                 CHANNEL_RENDERER -> parseChannel(value)
                 else -> null
@@ -128,6 +132,36 @@ object RendererParser {
             durationMs = renderer.lockupDuration(),
             source = TrackSource.YOUTUBE,
             addedAt = null,
+        )
+    }
+
+    /**
+     * A playlist in the lockup wrapper YouTube now uses for search results. Before this, every
+     * lockup that was not a video was dropped, which is why the Playlists filter came back empty.
+     */
+    private fun parseLockupPlaylist(renderer: JsonObject): SearchResult.PlaylistResult? {
+        val id = renderer.stringOrNull("contentId") ?: return null
+        val metadata = renderer.findFirst("lockupMetadataViewModel") ?: return null
+        val title = metadata["title"]?.asObject()?.stringOrNull("content") ?: return null
+        val author = metadata.findFirst("contentMetadataViewModel")
+            ?.get("metadataRows")?.asArray()?.firstOrNull()?.asObject()
+            ?.get("metadataParts")?.asArray()?.firstOrNull()?.asObject()
+            ?.get("text")?.asObject()?.stringOrNull("content")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        // The count rides on the thumbnail as a badge: "12 videos".
+        var count: Int? = null
+        walk(renderer) { key, value ->
+            if (count == null && key == "thumbnailBadgeViewModel") {
+                count = value.stringOrNull("text")?.takeWhile { !it.isWhitespace() }?.filter { it.isDigit() }?.toIntOrNull()
+            }
+        }
+        return SearchResult.PlaylistResult(
+            id = id,
+            title = title,
+            author = author,
+            thumbnailUrl = renderer.lockupThumbnail(),
+            trackCount = count,
         )
     }
 

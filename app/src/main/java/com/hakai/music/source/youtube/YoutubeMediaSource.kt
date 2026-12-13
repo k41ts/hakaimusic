@@ -12,7 +12,9 @@ import com.hakai.music.domain.model.TrackSource
 import com.hakai.music.source.api.MediaSource
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -73,7 +75,7 @@ class YoutubeMediaSource @Inject constructor(
         return Channel(
             id = id,
             name = response.headerTitle() ?: id,
-            avatarUrl = null,
+            avatarUrl = response.channelAvatar(),
             subscriberLabel = null,
             tracks = tracks,
             continuation = RendererParser.findContinuation(response),
@@ -103,10 +105,30 @@ class YoutubeMediaSource @Inject constructor(
         )
     }
 
+    /**
+     * The page's own name. The metadata renderers carry it as a plain field; the header is only a
+     * fallback, because YouTube's newer channel header nests a subscribe dialog whose title
+     * ("Want to subscribe to this channel?") comes before the channel's name in a blind search.
+     */
     private fun JsonObject.headerTitle(): String? {
-        val header = this["header"]?.jsonObject ?: this["metadata"]?.jsonObject ?: return null
-        return RendererParser.findTitle(header)
+        val metadata = this["metadata"] as? JsonObject
+        listOf("channelMetadataRenderer", "playlistMetadataRenderer").forEach { key ->
+            (metadata?.get(key) as? JsonObject)?.plainString("title")?.let { return it }
+        }
+        val header = this["header"] as? JsonObject
+        ((header?.get("pageHeaderRenderer") as? JsonObject)?.plainString("pageTitle"))?.let { return it }
+        return RendererParser.findTitle(header ?: metadata ?: return null)
     }
+
+    /** The channel's avatar, largest size, from its metadata. */
+    private fun JsonObject.channelAvatar(): String? {
+        val renderer = (this["metadata"] as? JsonObject)?.get("channelMetadataRenderer") as? JsonObject ?: return null
+        val thumbnails = ((renderer["avatar"] as? JsonObject)?.get("thumbnails") as? JsonArray) ?: return null
+        return (thumbnails.lastOrNull() as? JsonObject)?.plainString("url")
+    }
+
+    private fun JsonObject.plainString(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
 
     /**
      * Search filter tokens. These are opaque protobuf-derived strings that YouTube expects

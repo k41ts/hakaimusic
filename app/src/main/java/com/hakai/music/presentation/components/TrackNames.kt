@@ -21,7 +21,28 @@ fun rememberTrackNames(track: Track): TrackNames {
             TrackNames(track.title, track.artist.orEmpty())
         } else {
             val identity = TrackMetadata.of(track)
-            TrackNames(identity.cleanTitle, identity.displayArtist ?: track.artist.orEmpty())
+            displayNames(identity.cleanTitle, identity.displayArtist, track.artist)
         }
     }
 }
+
+/**
+ * Titles are split as `Artist - Title`, but plenty of uploads are `Title - Artist`:
+ * `Andai Aku Bisa - Tulus, Erwin Gutawa Orchestra`, uploaded by `Erwin Gutawa Productions`. When
+ * the side taken as the title names the uploader and the side taken as the artist does not, the
+ * two are the other way round. Display only: the recommendation keys are left as they are.
+ */
+internal fun displayNames(title: String, artist: String?, uploader: String?): TrackNames {
+    if (artist == null) return TrackNames(title, uploader.orEmpty())
+    val words = uploader.orEmpty().significantWords()
+    val swapped = words.isNotEmpty() &&
+        title.significantWords().any { it in words } &&
+        artist.significantWords().none { it in words }
+    return if (swapped) TrackNames(artist, title) else TrackNames(title, artist)
+}
+
+private fun String.significantWords(): Set<String> =
+    lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 4 && it !in NOISE }.toSet()
+
+/** Words in channel names that say nothing about who sings. */
+private val NOISE = setOf("official", "music", "records", "productions", "channel", "topic", "media", "entertainment", "vevo")
