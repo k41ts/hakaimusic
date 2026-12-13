@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -50,6 +51,7 @@ import coil3.compose.AsyncImage
 import com.hakai.music.R
 import com.hakai.music.domain.model.Track
 import com.hakai.music.domain.model.RecommendationSection
+import com.hakai.music.domain.recommendation.ContentClassifier
 import com.hakai.music.presentation.UiState
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.components.Artwork
@@ -85,7 +87,12 @@ internal fun StageHomeScreen(
     val mood by viewModel.mood.collectAsStateWithLifecycle()
     val alsoLike by viewModel.alsoLike.collectAsStateWithLifecycle()
     val content = (state as? UiState.Content)?.value
-    val featured = content?.recent?.firstOrNull()?.track ?: content?.curated?.firstOrNull() ?: content?.topDaily?.firstOrNull()
+    // The billboard features a song: the last one played, skipping hour-long compilations.
+    val featured = remember(content) {
+        content?.recent?.map { it.track }?.firstOrNull { ContentClassifier.classify(it).type.isMusic }
+            ?: content?.curated?.firstOrNull()
+            ?: content?.topDaily?.firstOrNull()
+    }
     val gutter = HakaiTheme.spacing.lg
 
     TrackActionsHost { onTrackMenu ->

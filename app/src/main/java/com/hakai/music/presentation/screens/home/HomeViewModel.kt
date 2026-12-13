@@ -9,6 +9,7 @@ import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.recommendation.ContentClassifier
 import com.hakai.music.domain.repository.CatalogRepository
 import com.hakai.music.domain.repository.LibraryRepository
 import com.hakai.music.domain.repository.PlaybackController
@@ -183,6 +184,9 @@ class HomeViewModel @Inject constructor(
             .results
             .filterIsInstance<SearchResult.TrackResult>()
             .map { it.track }
+            // Songs, as Spotify would show: "trending music" also finds hour-long compilations,
+            // reactions and talk, which the classifier knows are not songs.
+            .filter { ContentClassifier.classify(it).type.isMusic }
             .take(TOP_DAILY_LIMIT)
         if (tracks.isEmpty()) {
             UiState.Empty

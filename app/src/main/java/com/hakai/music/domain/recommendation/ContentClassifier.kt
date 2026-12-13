@@ -11,6 +11,13 @@ enum class ContentType(val isMusic: Boolean) {
     COVER(true),
     REMIX(true),
     OTHER_MUSIC(true),
+
+    /**
+     * A full album, a "Top 50" or "nonstop" playlist upload, a megamix: music, but hours of it in
+     * one video. Not a song, so it does not belong in a song radio or on Home, where Spotify would
+     * show the songs rather than the compilation.
+     */
+    COMPILATION(false),
     INTERVIEW(false),
     VLOG(false),
     REACTION(false),
@@ -51,10 +58,18 @@ object ContentClassifier {
 
     /** Phrases that name the kind of upload outright, strongest evidence first. */
     private val TYPE_MARKERS: List<Pair<Regex, ContentType>> = listOf(
+        // First: "Full Album (Official Audio)" is a compilation however it is labelled.
+        marker(
+            "full album", "compilation", "nonstop", "non stop", "non-stop", "playlist", "greatest hits",
+            "best songs", "hits collection", "songs collection", "top hits",
+            "megamix", "medley", "lagu terbaik", "kumpulan lagu", "lagu hits",
+        ) to ContentType.COMPILATION,
+        // "Top 20 …", "Best 100 English Songs": a ranked list is a playlist, whatever follows.
+        Regex("""\b(top|best)\s+\d{2,3}\b""") to ContentType.COMPILATION,
         marker("official audio", "official music video", "official video", "official mv") to ContentType.MUSIC_VIDEO,
         marker("music video") to ContentType.MUSIC_VIDEO,
         marker("lyric video", "lyrics video", "lyrics", "lyric", "letra", "vietsub", "sub indo") to ContentType.SONG,
-        marker("audio", "full album", "album", "single", "visualizer", "topic") to ContentType.SONG,
+        marker("audio", "album", "single", "visualizer", "topic") to ContentType.SONG,
         // Deliberately concrete. A bare "tour" or "festival" appears in tour vlogs and festival
         // documentaries just as often as in live recordings, and guessing wrong sends talk content
         // into a music queue.
@@ -80,6 +95,9 @@ object ContentClassifier {
 
     /** Above this it is long enough to be a set, a mix or a talk — again only a nudge. */
     private const val LONG_MS = 20L * 60 * 1000
+
+    /** Long enough that it is many songs, not one. */
+    private const val COMPILATION_MS = 30L * 60 * 1000
 
     fun classify(track: Track): ContentClassification {
         val title = track.title.lowercase()
@@ -144,6 +162,15 @@ object ContentClassifier {
                     reasons += "song-length"
                 }
             }
+        }
+
+        // 6. Past half an hour, an upload that does not say it is a concert is a compilation.
+        val duration = track.durationMs
+        if (duration != null && duration > COMPILATION_MS &&
+            (type == null || type == ContentType.SONG || type == ContentType.MUSIC_VIDEO)
+        ) {
+            type = ContentType.COMPILATION
+            reasons += "over ${COMPILATION_MS / 60_000} minutes → COMPILATION"
         }
 
         val total = musicEvidence + nonMusicEvidence

@@ -10,6 +10,7 @@ import com.hakai.music.domain.model.SearchPage
 import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
 import com.hakai.music.domain.ranking.TopDailyRanker
+import com.hakai.music.domain.recommendation.ContentClassifier
 import com.hakai.music.domain.recommendation.Candidate
 import com.hakai.music.domain.recommendation.CandidatePoolDiagnostics
 import com.hakai.music.domain.recommendation.CandidateSource
@@ -313,6 +314,8 @@ class DefaultRecommendationRepository @Inject constructor(
                 topDaily = pool.map { it.track }
                     .distinctBy { it.id }
                     .filterNot { profile.isRejected(it.id) }
+                    // Songs only: "popular music this week" also finds hour-long playlist uploads.
+                    .filter { ContentClassifier.classify(it).type.isMusic }
                     .take(topDailyLimit),
                 curated = emptyList(),
                 personalized = false,

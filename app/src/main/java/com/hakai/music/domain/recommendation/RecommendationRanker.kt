@@ -70,7 +70,10 @@ object RecommendationRanker {
                 // A surface may refuse anything below a music threshold outright. Search leaves it
                 // null, because a search for "YOASOBI interview" means what it says.
                 val floor = weights.musicClassificationThreshold ?: return@filter true
-                candidate.classification.musicScore >= floor
+                // A surface that wants songs never wants an hour-long compilation, however musical
+                // its title reads: that is a playlist upload, not a pick.
+                candidate.classification.musicScore >= floor &&
+                    candidate.classification.type != ContentType.COMPILATION
             }
 
         return select(collapseDuplicates(eligible).toMutableList(), profile, limit, weights, context)

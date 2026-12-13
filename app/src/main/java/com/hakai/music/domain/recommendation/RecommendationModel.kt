@@ -333,6 +333,7 @@ data class RecommendationWeights(
         ContentType.NEWS_DOCUMENTARY to 1.5,
         ContentType.SHORT_CLIP to 1.2,
         ContentType.NON_MUSIC to 2.0,
+        ContentType.COMPILATION to 2.0,
     ),
 
     /**
