@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hakai.music.domain.model.Lyrics
@@ -93,7 +94,8 @@ fun LyricsSection(
 @Composable
 private fun LyricsNote(text: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth()) {
-        SectionHeader(title = "Lyrics")
+        // Stage shows lyrics under a Lyrics tab already.
+        if (!HakaiTheme.decor.stage) SectionHeader(title = "Lyrics")
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
@@ -249,10 +251,12 @@ private fun LyricsLineText(
         label = "lyricsLineColour",
     )
     Column(modifier = modifier) {
+        val stage = HakaiTheme.decor.stage
         Text(
             text = line.text,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            // Stage: large bold lines, dimmed around the one being sung, as the web app sets them.
+            style = if (stage) MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp) else MaterialTheme.typography.bodyLarge,
+            fontWeight = if (stage) FontWeight.Bold else if (active) FontWeight.SemiBold else FontWeight.Normal,
             color = colour,
             textAlign = textAlign,
         )

@@ -58,6 +58,16 @@ class PlaybackViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = controller.state.value.track != null,
         )
+    /** The playing track, changing only when the song does: for the cover's hue, not the position. */
+    val currentTrack: StateFlow<Track?> = controller.state
+        .map { it.track }
+        .distinctUntilChanged { old, new -> old?.id == new?.id }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = controller.state.value.track,
+        )
+
     val queue: StateFlow<QueueSnapshot> = controller.queue
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -146,3 +146,17 @@ val AuroraWordmark = TextStyle(
 
 /** Monochrome keeps its pixel face: there, the wordmark *is* the theme. */
 val MonochromeWordmark = MonochromeTypography.displayLarge
+
+/**
+ * Stage: the sans throughout, sized to the web app (14 body, 16 section, 24 page title), with the
+ * pixel face kept for the wordmark alone.
+ */
+val StageTypography = AuroraTypography.copy(
+    displayLarge = AuroraTypography.displayLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = AuroraTypography.headlineMedium.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp),
+    titleLarge = AuroraTypography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 24.sp),
+    titleMedium = AuroraTypography.titleMedium.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp),
+    bodyMedium = AuroraTypography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+)
+
+val StageWordmark = MonochromeTypography.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.1.em)

@@ -23,6 +23,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import com.hakai.music.presentation.theme.PillShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,9 +81,10 @@ fun SearchScreen(
             .padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.lg),
     ) {
+        val stage = HakaiTheme.decor.stage
         Text(
-            text = "SEARCH",
-            style = MaterialTheme.typography.displayMedium,
+            text = if (stage) "Search" else "SEARCH",
+            style = if (stage) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
 
@@ -97,7 +101,18 @@ fun SearchScreen(
                 )
             },
             placeholder = { Text(stringResource(R.string.nav_search)) },
-            shape = MaterialTheme.shapes.large,
+            shape = if (stage) PillShape else MaterialTheme.shapes.large,
+            // Stage: a filled pill with no outline, the web app's search field.
+            colors = if (stage) {
+                OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = HakaiTheme.colors.elevatedSurface,
+                    unfocusedContainerColor = HakaiTheme.colors.elevatedSurface,
+                    focusedBorderColor = Color(0xFF444444),
+                    unfocusedBorderColor = Color.Transparent,
+                )
+            } else {
+                OutlinedTextFieldDefaults.colors()
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit(query) }),
         )

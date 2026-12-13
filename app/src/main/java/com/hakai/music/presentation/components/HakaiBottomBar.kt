@@ -1,8 +1,12 @@
 package com.hakai.music.presentation.components
 
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hakai.music.presentation.navigation.TopLevelDestination
 import com.hakai.music.presentation.theme.HakaiTheme
 import com.hakai.music.presentation.theme.PillShape
@@ -32,6 +38,10 @@ fun HakaiBottomBar(
     onSelect: (TopLevelDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (HakaiTheme.decor.stage) {
+        StageBottomBar(destinations, selected, onSelect, modifier)
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -69,3 +79,34 @@ fun HakaiBottomBar(
         }
     }
 }
+
+/** Stage: a flat black bar across the width under a 1px rule, icon over label, the web app's tabs. */
+@Composable
+private fun StageBottomBar(
+    destinations: List<TopLevelDestination>,
+    selected: TopLevelDestination?,
+    onSelect: (TopLevelDestination) -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth().background(HakaiTheme.colors.background).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(HakaiTheme.colors.border))
+        Row(modifier = Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            destinations.forEach { destination ->
+                val isSelected = destination == selected
+                val tint = if (isSelected) HakaiTheme.colors.textPrimary else StageFaint
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(destination) })
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(imageVector = destination.icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+                    Text(text = stringResource(destination.labelRes), color = tint, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private val StageFaint = androidx.compose.ui.graphics.Color(0xFF949494)

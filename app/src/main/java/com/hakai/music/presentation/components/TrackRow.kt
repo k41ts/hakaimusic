@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.hakai.music.R
 import com.hakai.music.domain.model.Track
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalPlayingAccent
 
 /**
  * @param isCurrent draws an equaliser glyph and bumps the title weight, so the currently playing
@@ -44,6 +45,10 @@ fun TrackRow(
     onMenuClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val stage = HakaiTheme.decor.stage
+    val names = rememberTrackNames(track)
+    // Stage marks the playing row with the song's own colour, as the web app does.
+    val currentColor = if (stage) LocalPlayingAccent.current else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -56,7 +61,7 @@ fun TrackRow(
             url = track.thumbnailUrl,
             fallbackText = track.title,
             shape = MaterialTheme.shapes.small,
-            modifier = Modifier.size(52.dp),
+            modifier = Modifier.size(if (stage) 48.dp else 52.dp),
         )
 
         Column(modifier = Modifier.weight(1f)) {
@@ -68,21 +73,21 @@ fun TrackRow(
                     Icon(
                         imageVector = Icons.Filled.GraphicEq,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = currentColor,
                         modifier = Modifier.size(14.dp),
                     )
                 }
                 Text(
-                    text = track.title,
+                    text = names.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isCurrent) currentColor else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
-                text = subtitle ?: track.artist.orEmpty(),
+                text = subtitle ?: names.artist,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

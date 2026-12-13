@@ -9,6 +9,15 @@ import androidx.compose.ui.text.TextStyle
 enum class HakaiThemeStyle(val label: String, val description: String) {
 
     /**
+     * The web app's look, brought to the phone: true black, lit by the cover. Pictures carry the
+     * light, every gradient is black over a picture, and the one hue is the playing song's own.
+     */
+    STAGE(
+        label = "Stage",
+        description = "True black, lit by the song's cover. Matches the web app.",
+    ),
+
+    /**
      * The current design language, taken from the visual reference: near-black ground, one lime
      * accent, rounded cards and a floating navigation pill.
      */
@@ -73,6 +82,13 @@ data class HakaiDecor(
      * plainest treatment that still reads as a mark rather than a heading.
      */
     val wordmark: TextStyle,
+    /** A hairline around artwork. Stage draws pictures bare on black, as the web app does. */
+    val borderedArtwork: Boolean = true,
+    /**
+     * Stage's layout, from the web app: flat edge-to-edge chrome divided by 1px rules, pictures that
+     * fill the screen and fade into black, and the playing song's hue on what is playing.
+     */
+    val stage: Boolean = false,
 )
 
 val LocalHakaiColors = staticCompositionLocalOf { AuroraDarkColors }

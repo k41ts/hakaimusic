@@ -49,7 +49,8 @@ fun <T> FilterChipRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
-                    .defaultMinSize(minHeight = HakaiTheme.spacing.minTouchTarget)
+                    // Stage: the web app's slimmer chips; still a 40dp target.
+                    .defaultMinSize(minHeight = if (HakaiTheme.decor.stage) 40.dp else HakaiTheme.spacing.minTouchTarget)
                     .background(
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primary
@@ -58,13 +59,16 @@ fun <T> FilterChipRow(
                         },
                         shape = PillShape,
                     )
-                    .border(1.dp, MaterialTheme.colorScheme.outline, PillShape)
+                    .then(if (HakaiTheme.decor.stage) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outline, PillShape))
                     .selectable(
                         selected = isSelected,
                         role = Role.Tab,
                         onClick = { onSelect(option) },
                     )
-                    .padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md),
+                    .padding(
+                        horizontal = HakaiTheme.spacing.lg,
+                        vertical = if (HakaiTheme.decor.stage) HakaiTheme.spacing.sm + 2.dp else HakaiTheme.spacing.md,
+                    ),
             )
         }
     }

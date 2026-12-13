@@ -1,6 +1,9 @@
 package com.hakai.music.presentation.screens.channel
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import com.hakai.music.presentation.components.StageCollectionHeader
+import com.hakai.music.presentation.components.StageGlow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +42,10 @@ fun ChannelScreen(
     LaunchedEffect(channelId) { viewModel.load(channelId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val stage = HakaiTheme.decor.stage
+    val loaded = (state as? UiState.Content<Channel>)?.value
+    Box(modifier = Modifier.fillMaxSize()) {
+    if (stage) StageGlow(loaded?.avatarUrl ?: loaded?.tracks?.firstOrNull()?.thumbnailUrl)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -46,7 +53,7 @@ fun ChannelScreen(
             .padding(horizontal = HakaiTheme.spacing.screenPadding),
     ) {
         ScreenHeader(
-            title = (state as? UiState.Content<Channel>)?.value?.name ?: "Channel",
+            title = if (stage) "" else loaded?.name ?: "Channel",
             onBack = onBack,
         )
 
@@ -69,6 +76,19 @@ fun ChannelScreen(
                     contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
                 ) {
+                    if (stage) {
+                        item(key = "header") {
+                            val tracks = current.value.tracks
+                            StageCollectionHeader(
+                                title = current.value.name,
+                                tracks = tracks,
+                                imageUrl = current.value.avatarUrl ?: tracks.firstOrNull()?.thumbnailUrl,
+                                onPlay = { onPlay(tracks, 0) },
+                                onShuffle = { if (tracks.isNotEmpty()) onPlay(tracks.shuffled(), 0) },
+                                round = current.value.avatarUrl != null,
+                            )
+                        }
+                    }
                     itemsIndexed(current.value.tracks, key = { _, track -> track.id }) { index, track ->
                         TrackRow(
                             track = track,
@@ -79,6 +99,7 @@ fun ChannelScreen(
                 }
             }
         }
+    }
     }
 }
 

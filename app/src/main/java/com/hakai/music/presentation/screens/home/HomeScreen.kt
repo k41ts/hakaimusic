@@ -59,8 +59,13 @@ fun HomeScreen(
     onPlay: (List<Track>, Int) -> Unit,
     onSeeAllClick: () -> Unit,
     onSearchClick: () -> Unit,
+    onPlayRadio: (Track) -> Unit = { onPlay(listOf(it), 0) },
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
+    if (HakaiTheme.decor.stage) {
+        StageHomeScreen(contentPadding, onPlay, onPlayRadio, onSeeAllClick, onSearchClick, viewModel)
+        return
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val mood by viewModel.mood.collectAsStateWithLifecycle()
     val alsoLike by viewModel.alsoLike.collectAsStateWithLifecycle()

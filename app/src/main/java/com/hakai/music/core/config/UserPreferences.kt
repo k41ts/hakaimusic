@@ -34,7 +34,7 @@ data class UserSettings(
          * every cold start.
          */
         val DEFAULT = UserSettings(
-            themeStyle = HakaiThemeStyle.AURORA,
+            themeStyle = HakaiThemeStyle.STAGE,
             themeMode = ThemeMode.DARK,
             grayscaleArtwork = false,
             downloadTreeUri = null,
@@ -54,7 +54,7 @@ class UserPreferences @Inject constructor(
     val settings: Flow<UserSettings> = context.preferencesStore.data.map { prefs ->
         val style = prefs[KEY_THEME_STYLE]
             ?.let { stored -> HakaiThemeStyle.entries.firstOrNull { it.name == stored } }
-            ?: HakaiThemeStyle.AURORA
+            ?: HakaiThemeStyle.STAGE
         UserSettings(
             themeStyle = style,
             themeMode = prefs[KEY_THEME_MODE]

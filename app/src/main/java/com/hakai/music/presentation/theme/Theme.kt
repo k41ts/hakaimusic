@@ -1,5 +1,9 @@
 package com.hakai.music.presentation.theme
 
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -57,18 +61,20 @@ val LocalChromeInset = staticCompositionLocalOf { 0.dp }
  */
 @Composable
 fun HakaiTheme(
-    style: HakaiThemeStyle = HakaiThemeStyle.AURORA,
+    style: HakaiThemeStyle = HakaiThemeStyle.STAGE,
     themeMode: ThemeMode = ThemeMode.DARK,
     grayscaleArtwork: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val dark = when (themeMode) {
+    // Stage is lit by pictures on black; there is no paper version of it.
+    val dark = style == HakaiThemeStyle.STAGE || when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
 
     val colors = when {
+        style == HakaiThemeStyle.STAGE -> StageColors
         style == HakaiThemeStyle.AURORA && dark -> AuroraDarkColors
         style == HakaiThemeStyle.AURORA -> AuroraLightColors
         dark -> MonochromeDarkColors
@@ -76,6 +82,14 @@ fun HakaiTheme(
     }
 
     val decor = when (style) {
+        HakaiThemeStyle.STAGE -> HakaiDecor(
+            heroHeader = false,
+            circularPlayerArtwork = false,
+            wordmark = StageWordmark,
+            borderedArtwork = false,
+            stage = true,
+        )
+
         HakaiThemeStyle.AURORA -> HakaiDecor(
             heroHeader = true,
             circularPlayerArtwork = true,
@@ -89,6 +103,19 @@ fun HakaiTheme(
         )
     }
 
+    // The status and navigation bar icons follow the app's theme, not the phone's: Stage is black
+    // even on a phone set to light mode, and dark icons on it would be unreadable.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+
     CompositionLocalProvider(
         LocalHakaiSpacing provides HakaiSpacing(),
         LocalIsDarkTheme provides dark,
@@ -99,10 +126,12 @@ fun HakaiTheme(
         MaterialTheme(
             colorScheme = colors.toMaterialScheme(dark),
             typography = when (style) {
+                HakaiThemeStyle.STAGE -> StageTypography
                 HakaiThemeStyle.AURORA -> AuroraTypography
                 HakaiThemeStyle.MONOCHROME -> MonochromeTypography
             },
             shapes = when (style) {
+                HakaiThemeStyle.STAGE -> StageShapes
                 HakaiThemeStyle.AURORA -> AuroraShapes
                 HakaiThemeStyle.MONOCHROME -> MonochromeShapes
             },

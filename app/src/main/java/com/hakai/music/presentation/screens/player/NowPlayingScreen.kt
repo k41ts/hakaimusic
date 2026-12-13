@@ -1,6 +1,31 @@
 package com.hakai.music.presentation.screens.player
 
 import androidx.compose.foundation.background
+import android.os.Build
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import coil3.compose.AsyncImage
+import com.hakai.music.presentation.components.TrackRow
+import com.hakai.music.presentation.components.squareCover
+import com.hakai.music.presentation.theme.LocalPlayingAccent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +94,7 @@ import com.hakai.music.domain.model.RepeatMode
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.presentation.PlaybackViewModel
 import com.hakai.music.presentation.components.Artwork
+import com.hakai.music.presentation.components.rememberTrackNames
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ScreenHeader
 import com.hakai.music.presentation.components.WaveformSeekBar
@@ -86,7 +112,17 @@ fun NowPlayingScreen(
     val playlists by viewModel.localPlaylists.collectAsStateWithLifecycle()
     var playlistSheetOpen by remember { mutableStateOf(false) }
 
-    Column(
+    if (HakaiTheme.decor.stage) {
+        StageNowPlaying(
+            state = state,
+            isFavorite = isFavorite,
+            download = download,
+            viewModel = viewModel,
+            onBack = onBack,
+            onOpenQueue = onOpenQueue,
+            onAddToPlaylist = { playlistSheetOpen = true },
+        )
+    } else Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -564,3 +600,241 @@ private val BUFFER_RING_INSET = 10.dp
 private val BUFFER_RING_STROKE = 3.dp
 private val PLAY_ICON_SIZE = 36.dp
 private val ACTION_LABEL_WIDTH = 88.dp
+
+/**
+ * Now playing in the Stage theme, after the web app: the cover blurred across the whole screen and
+ * sinking into black, a large square cover, a thin seek line in the song's own colour, and Up next
+ * and Lyrics as tabs underneath.
+ */
+@Composable
+private fun StageNowPlaying(
+    state: PlaybackState,
+    isFavorite: Boolean,
+    download: Download?,
+    viewModel: PlaybackViewModel,
+    onBack: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+) {
+    val track = state.track
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(StageTab.UP_NEXT) }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (track?.thumbnailUrl != null) {
+            AsyncImage(
+                model = squareCover(track.thumbnailUrl, large = false).url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.6f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(80.dp) else Modifier),
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.25f), 0.6f to Color.Black.copy(alpha = 0.7f), 1f to Color.Black),
+                ),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.cd_back), tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+                Text(
+                    "Now playing",
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = HakaiTheme.colors.textSecondary,
+                )
+                IconButton(onClick = viewModel::toggleFavorite, enabled = track != null) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = stringResource(if (isFavorite) R.string.cd_unfavorite else R.string.cd_favorite),
+                        tint = Color.White,
+                    )
+                }
+            }
+
+            if (track == null) {
+                EmptyState(stringResource(R.string.state_nothing_here))
+                return@Column
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Artwork(
+                url = track.thumbnailUrl,
+                fallbackText = track.title,
+                shape = MaterialTheme.shapes.medium,
+                large = true,
+                contentDescription = stringResource(R.string.cd_artwork),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .shadow(30.dp, MaterialTheme.shapes.medium),
+            )
+            Spacer(Modifier.height(28.dp))
+            val names = rememberTrackNames(track)
+            Text(
+                text = names.title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = names.artist,
+                style = MaterialTheme.typography.titleMedium,
+                color = HakaiTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(20.dp))
+            StageSeekBar(
+                positionMs = state.positionMs,
+                durationMs = state.durationMs,
+                onSeek = viewModel::seekTo,
+                contentDescription = stringResource(R.string.cd_seek_bar),
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatDuration(state.positionMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
+                Text(formatDuration(state.durationMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
+            }
+            Spacer(Modifier.height(12.dp))
+            TransportControls(
+                state = state,
+                onShuffle = viewModel::toggleShuffle,
+                onPrevious = viewModel::previous,
+                onTogglePlayPause = viewModel::togglePlayPause,
+                onNext = viewModel::next,
+                onRepeat = viewModel::cycleRepeatMode,
+            )
+            Spacer(Modifier.height(12.dp))
+            SecondaryActions(
+                download = download,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownload = viewModel::downloadCurrentTrack,
+                onRetryDownload = viewModel::retryCurrentTrackDownload,
+                onDiscardDownload = viewModel::discardCurrentTrackDownload,
+                onOpenQueue = onOpenQueue,
+            )
+            Spacer(Modifier.height(24.dp))
+
+            val upcoming = queue.items.drop(queue.currentIndex + 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                StageTab.entries.forEach { entry ->
+                    val selected = entry == tab
+                    Column(
+                        modifier = Modifier
+                            .selectable(selected = selected, role = Role.Tab, onClick = { tab = entry })
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = if (entry == StageTab.UP_NEXT && upcoming.isNotEmpty()) "${entry.label}  ${upcoming.size}" else entry.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else HakaiTheme.colors.textSecondary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .height(2.dp)
+                                .width(28.dp)
+                                .background(if (selected) Color.White else Color.Transparent),
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.14f)))
+            Spacer(Modifier.height(8.dp))
+
+            when (tab) {
+                StageTab.UP_NEXT -> if (upcoming.isEmpty()) {
+                    Text(
+                        "Similar songs will be added when this one ends.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = HakaiTheme.colors.textSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    upcoming.take(UP_NEXT_SHOWN).forEachIndexed { offset, item ->
+                        TrackRow(
+                            track = item.track,
+                            onClick = { viewModel.skipToQueueIndex(queue.currentIndex + 1 + offset) },
+                            trailing = {
+                                IconButton(onClick = { viewModel.removeFromQueue(queue.currentIndex + 1 + offset) }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove from queue", tint = HakaiTheme.colors.textSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            },
+                        )
+                    }
+                    if (upcoming.size > UP_NEXT_SHOWN) {
+                        Text(
+                            "See the whole queue",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = HakaiTheme.colors.textSecondary,
+                            modifier = Modifier.clickable(onClick = onOpenQueue).padding(vertical = 12.dp),
+                        )
+                    }
+                }
+                StageTab.LYRICS -> LyricsSection()
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+private enum class StageTab(val label: String) { UP_NEXT("Up next"), LYRICS("Lyrics") }
+
+private const val UP_NEXT_SHOWN = 15
+
+/** A thin line filled in the playing song's colour; drag or tap anywhere on it to seek. */
+@Composable
+private fun StageSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, contentDescription: String) {
+    val accent = LocalPlayingAccent.current
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val fraction = dragFraction ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    var width by remember { mutableStateOf(1) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .onSizeChanged { width = it.width.coerceAtLeast(1) }
+            .semantics { this.contentDescription = contentDescription }
+            .pointerInput(durationMs) {
+                detectTapGestures { offset -> if (durationMs > 0) onSeek((offset.x / width * durationMs).toLong().coerceIn(0, durationMs)) }
+            }
+            .pointerInput(durationMs) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragFraction = (it.x / width).coerceIn(0f, 1f) },
+                    onHorizontalDrag = { change, _ -> dragFraction = (change.position.x / width).coerceIn(0f, 1f) },
+                    onDragEnd = {
+                        dragFraction?.let { if (durationMs > 0) onSeek((it * durationMs).toLong()) }
+                        dragFraction = null
+                    },
+                    onDragCancel = { dragFraction = null },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)))
+        Box(Modifier.fillMaxWidth(fraction).height(4.dp).clip(CircleShape).background(accent))
+        Box(
+            Modifier
+                .offset { IntOffset((fraction * width).toInt() - 7.dp.roundToPx(), 0) }
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
+}

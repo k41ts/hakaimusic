@@ -6,6 +6,45 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
+ * Stage: the web app's palette (web/DESIGN.md). One black ground; surfaces rise by lightness alone
+ * (#000, #111, #1a1a1a, #2a2a2a). Primary actions are inverted, white with black on it. The hue is
+ * not here: it is the playing song's, read from its cover (see [LocalPlayingAccent]).
+ */
+internal object StagePalette {
+    val Ground = Color(0xFF000000)
+    val Surface = Color(0xFF111111)
+    val Hover = Color(0xFF1A1A1A)
+    val Raised = Color(0xFF2A2A2A)
+    val Control = Color(0xFF444444)
+    val Text = Color(0xFFFFFFFF)
+    val Muted = Color(0xFFB4B4B4)
+    val Faint = Color(0xFF949494)
+
+    /** The phone app's lime: the playing hue until a cover has been read, and for grey covers. */
+    val Lime = Color(0xFFC6F24E)
+}
+
+internal val StageColors = HakaiColors(
+    background = StagePalette.Ground,
+    surface = StagePalette.Surface,
+    elevatedSurface = StagePalette.Hover,
+    textPrimary = StagePalette.Text,
+    textSecondary = StagePalette.Muted,
+    accent = StagePalette.Text,
+    onAccent = StagePalette.Ground,
+    control = StagePalette.Raised,
+    onControl = StagePalette.Text,
+    navigation = StagePalette.Ground,
+    card = StagePalette.Surface,
+    chip = StagePalette.Surface,
+    onChip = StagePalette.Muted,
+    border = StagePalette.Hover,
+    heroGradient = listOf(StagePalette.Ground, StagePalette.Ground),
+    featureGradient = listOf(StagePalette.Surface, StagePalette.Surface),
+    onFeature = StagePalette.Text,
+)
+
+/**
  * The Monochrome theme is monochrome by design: hierarchy comes from contrast, weight and spacing,
  * never from hue. Accessibility state is always paired with an icon or label so that no
  * meaning depends on colour alone.

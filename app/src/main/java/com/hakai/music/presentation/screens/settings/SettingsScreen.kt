@@ -47,8 +47,9 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.lg),
     ) {
         Text(
-            text = "SETTINGS",
-            style = MaterialTheme.typography.displayMedium,
+            // Stage sets page titles in sentence case, as the web app does.
+            text = if (HakaiTheme.decor.stage) "Settings" else "SETTINGS",
+            style = if (HakaiTheme.decor.stage) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
 
@@ -78,19 +79,22 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Text(
-            text = "Brightness",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        // Stage is black by design, so brightness has nothing to change there.
+        if (settings.themeStyle != HakaiThemeStyle.STAGE) {
+            Text(
+                text = "Brightness",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
 
-        FilterChipRow(
-            options = ThemeMode.entries,
-            selected = settings.themeMode,
-            label = { it.name.lowercase().replaceFirstChar(Char::uppercase) },
-            onSelect = viewModel::setThemeMode,
-            contentPadding = PaddingValues(horizontal = 0.dp),
-        )
+            FilterChipRow(
+                options = ThemeMode.entries,
+                selected = settings.themeMode,
+                label = { it.name.lowercase().replaceFirstChar(Char::uppercase) },
+                onSelect = viewModel::setThemeMode,
+                contentPadding = PaddingValues(horizontal = 0.dp),
+            )
+        }
 
         SettingSwitch(
             title = "Monochrome artwork",

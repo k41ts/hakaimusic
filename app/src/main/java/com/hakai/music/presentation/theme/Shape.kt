@@ -23,3 +23,12 @@ val AuroraShapes = Shapes(
     large = RoundedCornerShape(26.dp),
     extraLarge = RoundedCornerShape(34.dp),
 )
+
+/** Stage: artwork 4-6, covers 10, tiles 12, sheets 16 — the web app's radii. */
+val StageShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(16.dp),
+)

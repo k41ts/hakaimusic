@@ -45,8 +45,9 @@ fun LibraryScreen(
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Text(
-            text = "LIBRARY",
-            style = MaterialTheme.typography.displayMedium,
+            // Stage sets page titles in sentence case, as the web app does.
+            text = if (HakaiTheme.decor.stage) "Library" else "LIBRARY",
+            style = if (HakaiTheme.decor.stage) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(HakaiTheme.spacing.lg),
         )

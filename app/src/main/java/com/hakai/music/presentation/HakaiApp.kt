@@ -64,6 +64,8 @@ import com.hakai.music.presentation.screens.search.SearchScreen
 import com.hakai.music.presentation.screens.settings.SettingsScreen
 import androidx.compose.runtime.CompositionLocalProvider
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalPlayingAccent
+import com.hakai.music.presentation.theme.rememberCoverAccent
 import com.hakai.music.presentation.theme.rememberMotionScale
 import com.hakai.music.presentation.theme.scaledDuration
 import com.hakai.music.presentation.theme.LocalChromeInset
@@ -79,6 +81,8 @@ fun HakaiApp(
     // while playing, and reading it here recomposed this function — and with it the NavHost and
     // every song row on screen — on every tick.
     val hasTrack by playbackViewModel.hasTrack.collectAsStateWithLifecycle()
+    val currentTrack by playbackViewModel.currentTrack.collectAsStateWithLifecycle()
+    val playingAccent = rememberCoverAccent(currentTrack?.thumbnailUrl)
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -129,6 +133,7 @@ fun HakaiApp(
         if (deepLink != null) onDeepLinkHandled()
     }
 
+    CompositionLocalProvider(LocalPlayingAccent provides playingAccent) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(
@@ -145,6 +150,7 @@ fun HakaiApp(
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                             onSeeAllClick = { navController.navigate(LibraryRoute) },
                             onSearchClick = { navController.navigate(SearchRoute) },
+                            onPlayRadio = playbackViewModel::playWithRecommendations,
                         )
                     }
 
@@ -247,8 +253,23 @@ fun HakaiApp(
                         // The window is edge-to-edge, so the IME does not resize it. Padding by the
                         // union of the two insets is what lifts the strip and the pill above an
                         // open keyboard instead of leaving them buried underneath it.
-                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                        .padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md),
+                        // Stage's tab bar paints its own black under the gesture area (see StageBottomBar),
+                        // so with the bar showing, only the keyboard lifts the chrome.
+                        .windowInsetsPadding(
+                            if (HakaiTheme.decor.stage && showBottomBar) {
+                                WindowInsets.ime
+                            } else {
+                                WindowInsets.navigationBars.union(WindowInsets.ime)
+                            },
+                        )
+                        // Stage's tab bar runs edge to edge; only the strip above it is inset.
+                        .then(
+                            if (HakaiTheme.decor.stage) {
+                                Modifier
+                            } else {
+                                Modifier.padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md)
+                            },
+                        ),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.sm),
                 ) {
                     // Inside the chrome, the strip has its own entrance and exit: closing playback
@@ -258,10 +279,12 @@ fun HakaiApp(
                         enter = slideInVertically(tween(playerTransitionMs)) { it } + fadeIn(),
                         exit = slideOutVertically(tween(playerTransitionMs)) { it } + fadeOut(),
                     ) {
-                        MiniPlayerHost(
-                            viewModel = playbackViewModel,
-                            onExpand = ::openNowPlaying,
-                        )
+                        Box(Modifier.padding(horizontal = if (HakaiTheme.decor.stage) HakaiTheme.spacing.sm else 0.dp)) {
+                            MiniPlayerHost(
+                                viewModel = playbackViewModel,
+                                onExpand = ::openNowPlaying,
+                            )
+                        }
                     }
                     if (showBottomBar) {
                         HakaiBottomBar(
@@ -288,6 +311,7 @@ fun HakaiApp(
                 }
             }
         }
+    }
     }
 }
 

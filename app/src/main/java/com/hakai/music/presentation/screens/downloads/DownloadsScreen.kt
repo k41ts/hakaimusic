@@ -50,8 +50,9 @@ fun DownloadsScreen(
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Text(
-            text = "DOWNLOADS",
-            style = MaterialTheme.typography.displayMedium,
+            // Stage sets page titles in sentence case, as the web app does.
+            text = if (HakaiTheme.decor.stage) "Downloads" else "DOWNLOADS",
+            style = if (HakaiTheme.decor.stage) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(HakaiTheme.spacing.lg),
         )

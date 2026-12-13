@@ -1,6 +1,9 @@
 package com.hakai.music.presentation.screens.playlist
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import com.hakai.music.presentation.components.StageCollectionHeader
+import com.hakai.music.presentation.components.StageGlow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,18 +45,22 @@ fun PlaylistScreen(
     LaunchedEffect(playlistId, isLocal) { viewModel.load(playlistId, isLocal) }
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val stage = HakaiTheme.decor.stage
+    val loaded = (state as? UiState.Content<Playlist>)?.value
+    Box(modifier = Modifier.fillMaxSize()) {
+    if (stage) StageGlow(loaded?.tracks?.firstOrNull()?.thumbnailUrl)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(horizontal = HakaiTheme.spacing.screenPadding),
     ) {
-        val playlist = (state as? UiState.Content<Playlist>)?.value
+        val playlist = loaded
         ScreenHeader(
-            title = playlist?.title ?: "Playlist",
+            title = if (stage) "" else playlist?.title ?: "Playlist",
             onBack = onBack,
             trailing = {
-                if (!playlist?.tracks.isNullOrEmpty()) {
+                if (!stage && !playlist?.tracks.isNullOrEmpty()) {
                     TextButton(onClick = { onPlay(playlist.tracks, 0) }) { Text("Play all") }
                 }
             },
@@ -78,6 +85,18 @@ fun PlaylistScreen(
                     contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
                 ) {
+                    if (stage) {
+                        item(key = "header") {
+                            val tracks = current.value.tracks
+                            StageCollectionHeader(
+                                title = current.value.title,
+                                tracks = tracks,
+                                imageUrl = tracks.firstOrNull()?.thumbnailUrl,
+                                onPlay = { onPlay(tracks, 0) },
+                                onShuffle = { if (tracks.isNotEmpty()) onPlay(tracks.shuffled(), 0) },
+                            )
+                        }
+                    }
                     itemsIndexed(current.value.tracks, key = { _, track -> track.id }) { index, track ->
                         TrackRow(
                             track = track,
@@ -88,6 +107,7 @@ fun PlaylistScreen(
                 }
             }
         }
+    }
     }
 }
 

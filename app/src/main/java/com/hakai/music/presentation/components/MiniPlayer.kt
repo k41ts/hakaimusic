@@ -56,6 +56,7 @@ import com.hakai.music.domain.model.PlaybackState
 import com.hakai.music.domain.model.PlaybackStatus
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalPlayingAccent
 import com.hakai.music.presentation.theme.PillShape
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -83,6 +84,9 @@ fun MiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val track = state.track ?: return
+    val names = rememberTrackNames(track)
+    val stage = HakaiTheme.decor.stage
+    val playing = LocalPlayingAccent.current
     val isBuffering = state.status == PlaybackStatus.BUFFERING
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
@@ -130,8 +134,10 @@ fun MiniPlayer(
                 )
             }
             .clip(MaterialTheme.shapes.large)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.large)
+            .background(if (stage) HakaiTheme.colors.surface else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .then(
+                if (stage) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.large),
+            )
             .clickable(onClick = onExpand),
     ) {
         Row(
@@ -145,12 +151,12 @@ fun MiniPlayer(
                 url = track.thumbnailUrl,
                 fallbackText = track.title,
                 shape = MaterialTheme.shapes.small,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(if (stage) 44.dp else 40.dp),
             )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = names.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -160,7 +166,7 @@ fun MiniPlayer(
                 // not be started used to look exactly like one that simply was not playing yet.
                 val failure = state.error.takeIf { state.status == PlaybackStatus.FAILED }
                 Text(
-                    text = failure?.let { stringResource(it.messageRes) } ?: track.artist.orEmpty(),
+                    text = failure?.let { stringResource(it.messageRes) } ?: names.artist,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (failure != null) {
                         MaterialTheme.colorScheme.error
@@ -207,7 +213,7 @@ fun MiniPlayer(
             // draw, so the same strip carries the wait instead of sitting frozen.
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (stage) playing else MaterialTheme.colorScheme.onSurface,
                 trackColor = MaterialTheme.colorScheme.outlineVariant,
             )
         } else Box(
@@ -221,7 +227,7 @@ fun MiniPlayer(
                     .fillMaxWidth(progress)
                     .height(2.dp)
                     .clip(PillShape)
-                    .background(MaterialTheme.colorScheme.onSurface),
+                    .background(if (stage) playing else MaterialTheme.colorScheme.onSurface),
             )
         }
     }

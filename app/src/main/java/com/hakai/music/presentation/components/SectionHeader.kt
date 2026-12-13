@@ -36,7 +36,7 @@ fun SectionHeader(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textDecoration = TextDecoration.Underline,
+                textDecoration = if (HakaiTheme.decor.stage) null else TextDecoration.Underline,
                 modifier = Modifier
                     .clickable(onClick = onActionClick)
                     .defaultMinSize(minHeight = HakaiTheme.spacing.minTouchTarget)
