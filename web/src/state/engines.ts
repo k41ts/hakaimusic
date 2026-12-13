@@ -2,14 +2,20 @@
  * The two ways the web app can make sound, behind one shape — the web twin of the Android app's
  * ExoPlayer / WebView engine pair behind one media session.
  *
- * - AudioEngine (default): a plain `<audio>` element fed by `/api/stream`. No YouTube player is
+ * - AudioEngine (default): a plain `<audio>` element fed by our `/api/stream` or, when that is
+ *   blocked, a public Invidious instance (see lib/sources.ts). No YouTube player is
  *   involved, so there is nothing to show an ad in. It is also what lets a phone keep playing with
  *   the screen locked, and it gives the browser a real media session.
  * - EmbedEngine (fallback, off unless the user turns it on): the YouTube IFrame player. It can play
  *   things the stream resolver cannot, but YouTube may put ads in it.
  */
 
+import { reportFailed, resolveSource, type AudioSource, type SourceKey } from '../lib/sources.ts'
+
 export type EngineKind = 'audio' | 'embed'
+
+/** Error code for "no source could be found", alongside the MediaError codes 1-4. */
+export const NO_SOURCE = -1
 
 export interface EngineEvents {
   onPlaying: (kind: EngineKind) => void
@@ -34,15 +40,17 @@ export interface Engine {
   duration(): number
 }
 
-export const streamUrl = (videoId: string, attempt = 0) =>
-  `/api/stream?id=${encodeURIComponent(videoId)}${attempt ? `&a=${attempt}` : ''}`
-
 export class AudioEngine implements Engine {
   readonly kind = 'audio' as const
   private readonly audio: HTMLAudioElement
   private stopped = true
+  /** Bumped on every load, so a slow lookup for an old song can't take over the element. */
+  private generation = 0
+  private source: AudioSource | null = null
+  /** Sources that already failed for the current song. */
+  private failed = new Set<SourceKey>()
 
-  constructor(events: EngineEvents) {
+  constructor(private readonly events: EngineEvents) {
     const audio = new Audio()
     audio.preload = 'auto'
     this.audio = audio
@@ -54,24 +62,51 @@ export class AudioEngine implements Engine {
     audio.addEventListener('waiting', () => events.onBuffering('audio'))
     audio.addEventListener('ended', () => events.onEnded('audio'))
     audio.addEventListener('error', () => {
-      if (!this.stopped && audio.error) events.onError('audio', audio.error.code)
+      if (!this.stopped && audio.error && audio.getAttribute('src')) {
+        if (this.source) {
+          this.failed.add(this.source.key)
+          reportFailed(this.source.key)
+        }
+        events.onError('audio', audio.error.code)
+      }
     })
   }
 
-  load(videoId: string, autoplay: boolean, attempt = 0) {
+  /** Which source the current song is playing from, for display. */
+  get sourceKey(): SourceKey | null {
+    return this.source?.key ?? null
+  }
+
+  load(videoId: string, autoplay: boolean) {
+    this.failed = new Set()
+    void this.start(videoId, autoplay, 0)
+  }
+
+  /** Same song, next source (the one that just failed is skipped), from where it stopped. */
+  reload(videoId: string) {
+    void this.start(videoId, true, this.audio.currentTime)
+  }
+
+  private async start(videoId: string, autoplay: boolean, at: number) {
+    const generation = ++this.generation
     this.stopped = false
-    this.audio.src = streamUrl(videoId, attempt)
+    this.events.onBuffering('audio')
+    let source: AudioSource
+    try {
+      source = await resolveSource(videoId, this.failed)
+    } catch {
+      if (generation === this.generation && !this.stopped) this.events.onError('audio', NO_SOURCE)
+      return
+    }
+    if (generation !== this.generation || this.stopped) return
+    this.source = source
+    this.audio.src = source.url
+    if (at > 0) this.audio.currentTime = at
     if (autoplay) this.play()
   }
 
-  /** Same element, fresh request — for a retry after a transient failure. */
-  reload(videoId: string, attempt: number) {
-    const at = this.audio.currentTime
-    this.load(videoId, true, attempt)
-    if (at > 0) this.audio.currentTime = at
-  }
-
   play() {
+    if (!this.audio.getAttribute('src')) return
     this.audio.play().catch((error: DOMException) => {
       // Autoplay refused (no user gesture yet): stay paused, the next tap will start it. Any other
       // failure surfaces through the element's own `error` event.
@@ -85,6 +120,7 @@ export class AudioEngine implements Engine {
 
   stop() {
     this.stopped = true
+    this.generation++
     this.audio.pause()
     this.audio.removeAttribute('src')
     this.audio.load()

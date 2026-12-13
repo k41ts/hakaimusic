@@ -83,6 +83,17 @@ them, so the browser can't fetch them directly: `/api/stream` fetches them and p
 on, 1 MB per range request, which is how `<audio>` asks for media anyway, so seeking works. Plain
 audio also gets the browser's media session, so a phone keeps playing with the screen locked.
 
+**Why Invidious on the deployed site.** YouTube refuses stream requests from data-centre IPs: from
+Vercel every song comes back `LOGIN_REQUIRED` (tested 2026-12-13), while the same code on a home
+connection works. So a deployed build gets its audio from a public
+[Invidious](https://docs.invidious.io/instances/) instance instead, asked straight from the
+browser (`src/lib/sources.ts`): the instance list comes from api.invidious.io, and with
+`local=true` the instance relays the audio, so the browser still plays a plain `<audio>` element
+with no ads. The dev server does the reverse: our own stream first, Invidious as the fallback.
+`VITE_AUDIO_PRIMARY=direct|invidious` overrides either. The catch: only a handful of public
+instances work at any time, they come and go, the first song of a visit is slower to start (about
+10 s in testing) while an instance is found, and the instance's operator can see what you play.
+
 When a song won't stream, the player retries once, then looks for another upload of the same
 song. If that fails too it skips the song with a message. Under *Autoplay* in Now Playing there is
 an opt-in switch to use YouTube's player for those songs instead; it is off by default because
@@ -96,12 +107,12 @@ use the same fields Android writes, so web listening feeds the phone's recommend
 
 ## Known limits
 
+- **The deployed site depends on public Invidious instances.** If none of them answer, songs are
+  skipped. On 2026-12-13 one of the four healthiest instances served audio.
 - **It depends on the visionOS client staying open.** If YouTube starts requiring a PO token or a
   sign-in for it, as already happened to the IOS and ANDROID_VR clients (tested 2026-12-13), every
   song fails to stream and gets skipped until the client in `server/innertube.ts` is changed.
   The Android app has the same dependency.
-- **Server IPs may be challenged.** Streaming was tested from a home connection. YouTube is
-  stricter with data-centre IPs, so the first Vercel deploy is where to check that songs play.
 - **Safari and iOS are untested.** The audio is AAC in MP4, the most widely supported format,
   but it has only been played in Chromium so far.
 - **Background playback on phones is untested on a real device.** `<audio>` with a media session

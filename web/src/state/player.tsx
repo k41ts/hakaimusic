@@ -15,7 +15,7 @@ import { api } from '../lib/api.ts'
 import { displayArtist, identify } from '../lib/identity.ts'
 import { buildProfile, rank } from '../lib/recommend.ts'
 import type { Track } from '../lib/types.ts'
-import { AudioEngine, EmbedEngine, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
+import { AudioEngine, EmbedEngine, NO_SOURCE, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
 import { useSession } from './session.tsx'
 import { toast } from './toast.tsx'
 
@@ -71,6 +71,7 @@ const PlayerContext = createContext<PlayerState | null>(null)
 const STORAGE_KEY = 'hakai.queue.v1'
 const EMBED_KEY = 'hakai.allowEmbed'
 const MAX_FAILURES_IN_ROW = 3
+const MAX_SOURCE_RETRIES = 3
 
 const newKey = () => Math.random().toString(36).slice(2, 10)
 const wrap = (tracks: Track[], auto = false): QueueItem[] => tracks.map((track) => ({ track, key: newKey(), auto }))
@@ -316,10 +317,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!track) return
       markPlaying(false)
       if (kind === 'audio') {
-        // One fresh request first: most failures are a dropped connection or an expired url.
-        if (audioRetries.current < 1) {
+        // Try the next source (another Invidious instance, or Invidious after our own stream)
+        // before giving up on this upload. No source at all means there is nothing to retry.
+        if (code !== NO_SOURCE && audioRetries.current < MAX_SOURCE_RETRIES) {
           audioRetries.current += 1
-          audio.current?.reload(track.id, audioRetries.current)
+          audio.current?.reload(track.id)
           return
         }
         if (await tryAlternative(track)) {
