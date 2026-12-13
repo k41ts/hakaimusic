@@ -37,7 +37,9 @@ const DIRECT_BLOCK_KEY = 'hakai.directBlockedUntil'
 const DIRECT_BLOCK_MS = 15 * 60 * 1000
 const HOST_REST_MS = 10 * 60 * 1000
 const LIST_TTL_MS = 60 * 60 * 1000
-const MAX_HOSTS_PER_TRY = 5
+const MAX_HOSTS_PER_TRY = 6
+/** Per lookup. A healthy instance answers in 1-2 s; past this one is not going to help. */
+const INSTANCE_TIMEOUT_MS = 5_000
 
 /** Used when the instance list itself can't be fetched. Checked 2026-12-13. */
 const FALLBACK_HOSTS = ['yt.chocolatemoo53.com', 'inv.nadeko.net', 'invidious.nerdvpn.de', 'invidious.tiekoetter.com']
@@ -55,7 +57,7 @@ async function tryDirect(videoId: string): Promise<AudioSource | null> {
   try {
     // A two-byte probe: the server resolves (and caches) the stream, so the real request after it
     // costs nothing extra.
-    const response = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(12_000) })
+    const response = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(6_000) })
     if (response.status === 206 || response.status === 200) {
       await response.body?.cancel()
       return { url, key: 'direct' }
@@ -117,7 +119,7 @@ async function tryInstance(host: string, videoId: string): Promise<AudioSource |
   try {
     const response = await fetch(
       `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?local=true&fields=adaptiveFormats,error`,
-      { signal: AbortSignal.timeout(8_000) },
+      { signal: AbortSignal.timeout(INSTANCE_TIMEOUT_MS) },
     )
     if (!response.ok) return null
     const data = (await response.json()) as { adaptiveFormats?: InvidiousFormat[]; error?: string }
@@ -152,16 +154,24 @@ async function tryInvidious(videoId: string, skip: ReadonlySet<SourceKey>): Prom
     .filter((host) => !skip.has(`inv:${host}`) && (restingUntil.get(host) ?? 0) <= now)
     .slice(0, MAX_HOSTS_PER_TRY)
 
-  for (const host of candidates) {
+  // All at once, first answer wins: one after another, a few dead instances cost half a minute.
+  // The last good one gets a short head start, so a working instance keeps being reused.
+  const ask = async (host: string, delay: number): Promise<AudioSource> => {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
     const source = await tryInstance(host, videoId)
-    if (source) {
-      lastGoodHost = host
-      return source
-    }
+    if (source) return source
     restingUntil.set(host, Date.now() + HOST_REST_MS)
     if (lastGoodHost === host) lastGoodHost = null
+    throw new Error(host)
   }
-  return null
+  if (!candidates.length) return null
+  try {
+    const source = await Promise.any(candidates.map((host, i) => ask(host, host === lastGoodHost || i === 0 ? 0 : 400)))
+    lastGoodHost = source.key.slice(4)
+    return source
+  } catch {
+    return null
+  }
 }
 
 /** An instance whose audio failed to play: rest it so the next song goes elsewhere. */

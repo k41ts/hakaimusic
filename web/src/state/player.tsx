@@ -82,7 +82,10 @@ const PlayerContext = createContext<PlayerState | null>(null)
 const STORAGE_KEY = 'hakai.queue.v1'
 const EMBED_KEY = 'hakai.allowEmbed'
 const MAX_FAILURES_IN_ROW = 3
-const MAX_SOURCE_RETRIES = 3
+/** Sources are already raced inside one lookup; one more lookup is enough before falling back. */
+const MAX_SOURCE_RETRIES = 1
+/** After streaming fails, how long later songs go straight to the YouTube player. */
+const PREFER_EMBED_MS = 10 * 60 * 1000
 
 const newKey = () => Math.random().toString(36).slice(2, 10)
 const wrap = (tracks: Track[], auto = false): QueueItem[] => tracks.map((track) => ({ track, key: newKey(), auto }))
@@ -127,7 +130,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState<Panel>('up-next')
   const [engine, setEngine] = useState<EngineKind>('audio')
-  const [allowEmbed, setAllowEmbedState] = useState(() => localStorage.getItem(EMBED_KEY) === '1')
+  const [allowEmbed, setAllowEmbedState] = useState(() => localStorage.getItem(EMBED_KEY) !== '0')
 
   const current = index >= 0 && index < queue.length ? queue[index].track : null
 
@@ -146,6 +149,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRetries = useRef(0)
   /** Tracks whose direct audio failed and that the user allowed to play through the embed. */
   const embedOnly = useRef(new Set<string>())
+  /** Until when streaming is presumed down, so songs skip the wait and use the YouTube player. */
+  const preferEmbedUntil = useRef(0)
   const alternativesTried = useRef(new Set<string>())
   const failuresInRow = useRef(0)
   const extending = useRef(false)
@@ -210,7 +215,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /** Loads [track] on the engine it should use, silencing the other one. */
   const loadTrack = useCallback(
     (track: Track, play: boolean) => {
-      const kind: EngineKind = embedOnly.current.has(track.id) && live.current.allowEmbed ? 'embed' : 'audio'
+      const useEmbed = embedOnly.current.has(track.id) || preferEmbedUntil.current > Date.now()
+      const kind: EngineKind = useEmbed && live.current.allowEmbed && host.current ? 'embed' : 'audio'
       const other = kind === 'audio' ? embed.current : audio.current
       other?.stop()
       active.current = kind
@@ -349,14 +355,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           audio.current?.reload(track.id)
           return
         }
-        if (await tryAlternative(track)) {
-          toast('That upload would not play — playing another upload of it')
-          return
-        }
+        // Streaming is down rather than this upload broken: the YouTube player plays the same
+        // upload, and later songs go to it directly instead of waiting through the same failure.
         if (live.current.allowEmbed && host.current) {
           embedOnly.current.add(track.id)
-          toast('Using the YouTube player for this one — it may show ads')
+          if (preferEmbedUntil.current <= Date.now()) toast("Streaming is slow right now, so songs play through YouTube's player (it may show ads)")
+          preferEmbedUntil.current = Date.now() + PREFER_EMBED_MS
           loadTrack(track, true)
+          return
+        }
+        if (await tryAlternative(track)) {
+          toast('That upload would not play — playing another upload of it')
           return
         }
         skipWithMessage(track)

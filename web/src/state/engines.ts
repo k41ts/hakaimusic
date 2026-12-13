@@ -6,8 +6,8 @@
  *   blocked, a public Invidious instance (see lib/sources.ts). No YouTube player is
  *   involved, so there is nothing to show an ad in. It is also what lets a phone keep playing with
  *   the screen locked, and it gives the browser a real media session.
- * - EmbedEngine (fallback, off unless the user turns it on): the YouTube IFrame player. It can play
- *   things the stream resolver cannot, but YouTube may put ads in it.
+ * - EmbedEngine (fallback, on unless the user turns it off): the YouTube IFrame player. It plays
+ *   when streaming is blocked, but YouTube may put ads in it.
  */
 
 import { reportFailed, resolveSource, type AudioSource, type SourceKey } from '../lib/sources.ts'
@@ -16,6 +16,9 @@ export type EngineKind = 'audio' | 'embed'
 
 /** Error code for "no source could be found", alongside the MediaError codes 1-4. */
 export const NO_SOURCE = -1
+
+/** Audio that hasn't started this long after its source was set is treated as a failed source. */
+const START_TIMEOUT_MS = 6_000
 
 export interface EngineEvents {
   onPlaying: (kind: EngineKind) => void
@@ -49,12 +52,17 @@ export class AudioEngine implements Engine {
   private source: AudioSource | null = null
   /** Sources that already failed for the current song. */
   private failed = new Set<SourceKey>()
+  /** Fires when a source never starts: an instance can hang instead of refusing. */
+  private startTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(private readonly events: EngineEvents) {
     const audio = new Audio()
     audio.preload = 'auto'
     this.audio = audio
-    audio.addEventListener('playing', () => events.onPlaying('audio'))
+    audio.addEventListener('playing', () => {
+      this.clearStartTimer()
+      events.onPlaying('audio')
+    })
     audio.addEventListener('pause', () => {
       // `pause` also fires at the end and on stop(); only a real pause is reported as one.
       if (!audio.ended && !this.stopped) events.onPaused('audio')
@@ -62,14 +70,22 @@ export class AudioEngine implements Engine {
     audio.addEventListener('waiting', () => events.onBuffering('audio'))
     audio.addEventListener('ended', () => events.onEnded('audio'))
     audio.addEventListener('error', () => {
-      if (!this.stopped && audio.error && audio.getAttribute('src')) {
-        if (this.source) {
-          this.failed.add(this.source.key)
-          reportFailed(this.source.key)
-        }
-        events.onError('audio', audio.error.code)
-      }
+      if (!this.stopped && audio.error && audio.getAttribute('src')) this.fail(audio.error.code)
     })
+  }
+
+  private clearStartTimer() {
+    if (this.startTimer) clearTimeout(this.startTimer)
+    this.startTimer = null
+  }
+
+  private fail(code: number) {
+    this.clearStartTimer()
+    if (this.source) {
+      this.failed.add(this.source.key)
+      reportFailed(this.source.key)
+    }
+    this.events.onError('audio', code)
   }
 
   /** Which source the current song is playing from, for display. */
@@ -102,7 +118,17 @@ export class AudioEngine implements Engine {
     this.source = source
     this.audio.src = source.url
     if (at > 0) this.audio.currentTime = at
-    if (autoplay) this.play()
+    if (autoplay) {
+      this.play()
+      this.clearStartTimer()
+      this.startTimer = setTimeout(() => {
+        if (generation !== this.generation || this.stopped || !this.audio.paused) return
+        if (this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return // ready, only waiting on autoplay
+        this.audio.removeAttribute('src')
+        this.audio.load()
+        this.fail(MediaError.MEDIA_ERR_NETWORK)
+      }, START_TIMEOUT_MS)
+    }
   }
 
   play() {
@@ -119,6 +145,7 @@ export class AudioEngine implements Engine {
   }
 
   stop() {
+    this.clearStartTimer()
     this.stopped = true
     this.generation++
     this.audio.pause()
