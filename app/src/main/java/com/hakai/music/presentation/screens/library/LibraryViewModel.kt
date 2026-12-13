@@ -16,8 +16,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
 enum class LibraryTab(val label: String) {
-    FAVORITES("Liked"),
     PLAYLISTS("Playlists"),
+    FAVORITES("Liked"),
     HISTORY("History"),
 }
 
@@ -32,7 +32,7 @@ class LibraryViewModel @Inject constructor(
     libraryRepository: LibraryRepository,
 ) : ViewModel() {
 
-    private val _tab = MutableStateFlow(LibraryTab.FAVORITES)
+    private val _tab = MutableStateFlow(LibraryTab.PLAYLISTS)
     val tab: StateFlow<LibraryTab> = _tab.asStateFlow()
 
     val content: StateFlow<LibraryContent> = combine(

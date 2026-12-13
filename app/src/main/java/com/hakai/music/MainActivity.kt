@@ -15,6 +15,7 @@ import com.hakai.music.core.util.DeepLinkParser
 import com.hakai.music.presentation.HakaiApp
 import com.hakai.music.presentation.MainViewModel
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.HakaiThemeStyle
 import androidx.activity.viewModels
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -34,10 +35,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            // Stage is the app's one look, matching the web app; Aurora and Monochrome are no longer
+            // offered, whatever an older version stored.
             HakaiTheme(
-                style = settings.themeStyle,
+                style = HakaiThemeStyle.STAGE,
                 themeMode = settings.themeMode,
-                grayscaleArtwork = settings.grayscaleArtwork,
+                grayscaleArtwork = false,
             ) {
                 HakaiApp(
                     deepLink = pendingDeepLink,

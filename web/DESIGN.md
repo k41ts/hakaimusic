@@ -29,8 +29,8 @@ fill the screen and fade into the black.
   through. It stops at the first song whose length is unknown and shows a dash from there.
 
 ## Type
-- Inter Variable, self-hosted via @fontsource-variable/inter. Silkscreen, the phone app's pixel face,
-  is used for the HAKAI wordmark only.
+- Inter Variable, self-hosted via @fontsource-variable/inter, for everything. The HAKAI wordmark is
+  Inter at its black weight with 0.2em tracking; the phone app sets it the same way. No pixel face.
 - Sizes: 12 meta, 14 body, 16 section, 18 now-playing title, 24 page title, 32 playlist name.
   Weights 500 / 600 / 700, with 700 only on the playlist name. Tabular figures on times and counts.
 

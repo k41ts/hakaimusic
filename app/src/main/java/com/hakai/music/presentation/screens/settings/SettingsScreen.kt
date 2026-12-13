@@ -57,54 +57,6 @@ fun SettingsScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        SectionHeader(title = "Appearance")
-
-        Text(
-            text = "Theme",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
-        FilterChipRow(
-            options = HakaiThemeStyle.entries,
-            selected = settings.themeStyle,
-            label = { it.label },
-            onSelect = viewModel::setThemeStyle,
-            contentPadding = PaddingValues(horizontal = 0.dp),
-        )
-
-        Text(
-            text = settings.themeStyle.description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        // Stage is black by design, so brightness has nothing to change there.
-        if (settings.themeStyle != HakaiThemeStyle.STAGE) {
-            Text(
-                text = "Brightness",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            FilterChipRow(
-                options = ThemeMode.entries,
-                selected = settings.themeMode,
-                label = { it.name.lowercase().replaceFirstChar(Char::uppercase) },
-                onSelect = viewModel::setThemeMode,
-                contentPadding = PaddingValues(horizontal = 0.dp),
-            )
-        }
-
-        SettingSwitch(
-            title = "Monochrome artwork",
-            description = "Desaturate cover art so it matches the rest of the interface.",
-            checked = settings.grayscaleArtwork,
-            onCheckedChange = viewModel::setGrayscaleArtwork,
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
         SectionHeader(title = "Playback")
 
         SettingSwitch(

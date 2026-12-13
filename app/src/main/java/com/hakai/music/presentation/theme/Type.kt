@@ -159,4 +159,11 @@ val StageTypography = AuroraTypography.copy(
     bodyMedium = AuroraTypography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
 )
 
-val StageWordmark = MonochromeTypography.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.1.em)
+/** HAKAI in the sans, black weight and wide tracking: a mark, not a heading. */
+val StageWordmark = TextStyle(
+    fontFamily = Sans,
+    fontWeight = FontWeight.Black,
+    fontSize = 21.sp,
+    lineHeight = 26.sp,
+    letterSpacing = 0.2.em,
+)

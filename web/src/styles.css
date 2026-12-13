@@ -3,14 +3,7 @@
    light is: Home opens on a full-width frame that fades into the page, playlists glow with their
    first cover, and Now playing is a whole screen washed in the song's own picture. The one hue is
    the playing song's (lib/coverHue.ts) and marks only what is playing. Buttons are made primary by
-   inversion. Inter for everything; Silkscreen, the phone app's pixel face, for the wordmark alone. */
-
-@font-face {
-  font-family: 'Silkscreen';
-  src: url('/fonts/silkscreen_bold.ttf') format('truetype');
-  font-weight: 700;
-  font-display: swap;
-}
+   inversion. Inter for everything, the HAKAI wordmark included (black weight, wide tracking). */
 
 :root {
   --ground: #000000;
@@ -26,7 +19,6 @@
   --negative: #e5566f;
 
   --font: 'Inter Variable', 'Inter', system-ui, sans-serif;
-  --pixel: 'Silkscreen', ui-monospace, monospace;
 
   --side: 232px;
   --top: 56px;
@@ -86,7 +78,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
   padding-right: 16px;
   border-bottom: 1px solid var(--rule);
 }
-.wordmark { font-family: var(--pixel); font-weight: 700; font-size: 22px; line-height: 1; letter-spacing: 0.06em; }
+.wordmark { font-family: var(--font); font-weight: 900; font-size: 20px; line-height: 1; letter-spacing: 0.2em; }
 .sidebar > .wordmark { display: none; }
 .top-wordmark { width: var(--side); flex: none; padding-left: 24px; }
 .top-history { display: flex; gap: 4px; }
