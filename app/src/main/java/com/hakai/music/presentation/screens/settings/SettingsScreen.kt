@@ -24,9 +24,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hakai.music.BuildConfig
 import com.hakai.music.presentation.components.FilterChipRow
 import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.HakaiThemeStyle
 import com.hakai.music.presentation.theme.ThemeMode
 
 @Composable
@@ -50,7 +52,37 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onBackground,
         )
 
+        AccountSection()
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
         SectionHeader(title = "Appearance")
+
+        Text(
+            text = "Theme",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        FilterChipRow(
+            options = HakaiThemeStyle.entries,
+            selected = settings.themeStyle,
+            label = { it.label },
+            onSelect = viewModel::setThemeStyle,
+            contentPadding = PaddingValues(horizontal = 0.dp),
+        )
+
+        Text(
+            text = settings.themeStyle.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Text(
+            text = "Brightness",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
 
         FilterChipRow(
             options = ThemeMode.entries,
@@ -77,6 +109,38 @@ fun SettingsScreen(
             checked = settings.preferHighQualityAudio,
             onCheckedChange = viewModel::setPreferHighQualityAudio,
         )
+
+        SettingSwitch(
+            title = "Match volume between tracks",
+            description = "Use the loudness YouTube measured for each upload so one track is not " +
+                "suddenly louder than the last.",
+            checked = settings.normalizeLoudness,
+            onCheckedChange = viewModel::setNormalizeLoudness,
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+        SectionHeader(title = "Lyrics")
+
+        SettingSwitch(
+            title = "Show lyrics",
+            description = "Look up synced lyrics for the track that is playing.",
+            checked = settings.lyricsEnabled,
+            onCheckedChange = viewModel::setLyricsEnabled,
+        )
+
+        SettingSwitch(
+            title = "Romanise lyrics",
+            description = "Show a Latin-script reading under lines in other writing systems. " +
+                "Kanji is left alone — its reading cannot be derived without a dictionary.",
+            checked = settings.romanizeLyrics,
+            onCheckedChange = viewModel::setRomanizeLyrics,
+        )
+
+        if (BuildConfig.DEBUG) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            RecommendationDebugSection()
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 

@@ -142,7 +142,12 @@
       videoId: videoId,
       playabilityStatus: res.playabilityStatus || null,
       videoDetails: res.videoDetails,
-      streamingData: res.streamingData || null
+      streamingData: res.streamingData || null,
+      // Only the audio config, not the whole playerConfig: it is the loudness measurement the
+      // normaliser needs, and the rest of that object is page plumbing this app has no use for.
+      playerConfig: res.playerConfig && res.playerConfig.audioConfig
+        ? { audioConfig: res.playerConfig.audioConfig }
+        : null
     });
   }
 

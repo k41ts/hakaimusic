@@ -29,6 +29,7 @@ import com.hakai.music.domain.model.Track
 import com.hakai.music.presentation.components.Artwork
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.FilterChipRow
+import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.theme.HakaiTheme
 
@@ -58,43 +59,50 @@ fun LibraryScreen(
             contentPadding = PaddingValues(horizontal = HakaiTheme.spacing.lg),
         )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
-        ) {
-            when (tab) {
-                LibraryTab.FAVORITES -> if (content.favorites.isEmpty()) {
-                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
-                } else {
-                    itemsIndexed(content.favorites, key = { _, track -> track.id }) { index, track ->
-                        TrackRow(track = track, onClick = { onPlay(content.favorites, index) })
+        TrackActionsHost { onTrackMenu ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
+            ) {
+                when (tab) {
+                    LibraryTab.FAVORITES -> if (content.favorites.isEmpty()) {
+                        item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                    } else {
+                        itemsIndexed(content.favorites, key = { _, track -> track.id }) { index, track ->
+                            TrackRow(
+                                track = track,
+                                onClick = { onPlay(content.favorites, index) },
+                                onMenuClick = { onTrackMenu(track, null) },
+                            )
+                        }
                     }
-                }
 
-                LibraryTab.PLAYLISTS -> if (content.playlists.isEmpty()) {
-                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
-                } else {
-                    items(content.playlists, key = { it.id }) { playlist ->
-                        PlaylistRow(
-                            title = playlist.title,
-                            subtitle = "${playlist.trackCount} songs",
-                            thumbnailUrl = playlist.thumbnailUrl,
-                            onClick = { onPlaylistClick(playlist.id) },
-                        )
+                    LibraryTab.PLAYLISTS -> if (content.playlists.isEmpty()) {
+                        item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                    } else {
+                        items(content.playlists, key = { it.id }) { playlist ->
+                            PlaylistRow(
+                                title = playlist.title,
+                                subtitle = "${playlist.trackCount} songs",
+                                thumbnailUrl = playlist.thumbnailUrl,
+                                onClick = { onPlaylistClick(playlist.id) },
+                            )
+                        }
                     }
-                }
 
-                LibraryTab.HISTORY -> if (content.history.isEmpty()) {
-                    item { EmptyState(stringResource(R.string.state_nothing_here)) }
-                } else {
-                    val tracks = content.history.map { it.track }
-                    itemsIndexed(content.history, key = { _, entry -> entry.track.id }) { index, entry ->
-                        TrackRow(
-                            track = entry.track,
-                            subtitle = "Played ${entry.playCount}×",
-                            onClick = { onPlay(tracks, index) },
-                        )
+                    LibraryTab.HISTORY -> if (content.history.isEmpty()) {
+                        item { EmptyState(stringResource(R.string.state_nothing_here)) }
+                    } else {
+                        val tracks = content.history.map { it.track }
+                        itemsIndexed(content.history, key = { _, entry -> entry.track.id }) { index, entry ->
+                            TrackRow(
+                                track = entry.track,
+                                subtitle = "Played ${entry.playCount}×",
+                                onClick = { onPlay(tracks, index) },
+                                onMenuClick = { onTrackMenu(entry.track, null) },
+                            )
+                        }
                     }
                 }
             }

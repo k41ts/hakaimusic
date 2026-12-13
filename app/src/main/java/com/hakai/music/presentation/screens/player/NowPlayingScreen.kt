@@ -124,7 +124,9 @@ fun NowPlayingScreen(
         Artwork(
             url = track.thumbnailUrl,
             fallbackText = track.title,
-            shape = CircleShape,
+            // Aurora shows the cover as a disc, as its reference does; Monochrome keeps the
+            // rounded square it has always used.
+            shape = if (HakaiTheme.decor.circularPlayerArtwork) CircleShape else MaterialTheme.shapes.extraLarge,
             contentDescription = stringResource(R.string.cd_artwork),
             modifier = Modifier
                 .fillMaxWidth(ARTWORK_WIDTH_FRACTION)
@@ -188,6 +190,8 @@ fun NowPlayingScreen(
             onNext = viewModel::next,
             onRepeat = viewModel::cycleRepeatMode,
         )
+
+        LyricsSection()
 
         SecondaryActions(
             download = download,

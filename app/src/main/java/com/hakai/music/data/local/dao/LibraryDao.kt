@@ -4,11 +4,16 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RewriteQueriesToDropUnusedColumns
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.hakai.music.data.local.entity.CandidatePoolEntity
+import com.hakai.music.data.local.entity.DeletionEntity
 import com.hakai.music.data.local.entity.FavoriteEntity
 import com.hakai.music.data.local.entity.HistoryEntity
 import com.hakai.music.data.local.entity.ListeningEventEntity
+import com.hakai.music.data.local.entity.LyricsEntity
+import com.hakai.music.data.local.entity.NotInterestedEntity
 import com.hakai.music.data.local.entity.PlaylistEntity
 import com.hakai.music.data.local.entity.PlaylistTrackEntity
 import com.hakai.music.data.local.entity.QueueEntity
@@ -107,12 +112,43 @@ interface ListeningEventDao {
     @Query("SELECT COUNT(*) FROM listening_events")
     suspend fun count(): Int
 
+    /** The push side of a sync: everything recorded on this device that the cloud has not seen. */
+    @Query("SELECT * FROM listening_events WHERE syncedAt IS NULL ORDER BY startedAt ASC LIMIT :limit")
+    suspend fun unsynced(limit: Int): List<ListeningEventEntity>
+
+    @Query("UPDATE listening_events SET syncedAt = :syncedAt WHERE eventId IN (:eventIds)")
+    suspend fun markSynced(eventIds: List<String>, syncedAt: Long)
+
+    /** The pull side. Ignoring a clash is what makes replaying the same cloud page harmless. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnoring(events: List<ListeningEventEntity>)
+
     /** Keeps the log from growing without bound; the ranking only ever looks at a recent window. */
     @Query("DELETE FROM listening_events WHERE startedAt < :before")
     suspend fun deleteBefore(before: Long)
 
     @Query("DELETE FROM listening_events")
     suspend fun clear()
+}
+
+@Dao
+interface LyricsDao {
+
+    @Query("SELECT * FROM lyrics WHERE trackId = :trackId LIMIT 1")
+    suspend fun find(trackId: String): LyricsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: LyricsEntity)
+
+    @Query("DELETE FROM lyrics WHERE trackId = :trackId")
+    suspend fun delete(trackId: String)
+
+    /** Keeps the cache from growing without bound on a device that browses a lot. */
+    @Query(
+        "DELETE FROM lyrics WHERE trackId NOT IN " +
+            "(SELECT trackId FROM lyrics ORDER BY fetchedAt DESC LIMIT :limit)",
+    )
+    suspend fun trimTo(limit: Int)
 }
 
 @Dao
@@ -179,6 +215,8 @@ data class HistoryRow(
 @Dao
 interface PlaylistDao {
 
+    // The summary is for display; the sync marker on the row is of no interest to it.
+    @RewriteQueriesToDropUnusedColumns
     @Query(
         "SELECT playlists.*, " +
             "(SELECT COUNT(*) FROM playlist_tracks WHERE playlist_tracks.playlistId = playlists.id) AS trackCount, " +
@@ -193,6 +231,16 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists WHERE id = :playlistId")
     fun observePlaylist(playlistId: String): Flow<PlaylistEntity?>
 
+    @Query("SELECT * FROM playlists WHERE id = :playlistId")
+    suspend fun findById(playlistId: String): PlaylistEntity?
+
+    /** Changed since the last push, or never pushed at all. */
+    @Query("SELECT * FROM playlists WHERE syncedAt IS NULL OR updatedAt > syncedAt")
+    suspend fun unsynced(): List<PlaylistEntity>
+
+    @Query("UPDATE playlists SET syncedAt = :syncedAt WHERE id IN (:ids)")
+    suspend fun markSynced(ids: List<String>, syncedAt: Long)
+
     @Query(
         "SELECT tracks.* FROM playlist_tracks " +
             "INNER JOIN tracks ON tracks.id = playlist_tracks.trackId " +
@@ -203,6 +251,16 @@ interface PlaylistDao {
 
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     suspend fun countTracks(playlistId: String): Int
+
+    /**
+     * Every track in every local playlist. Playlist membership is deliberate curation, which is a
+     * stronger taste signal than a play, so the recommendation profile reads it directly.
+     */
+    @Query(
+        "SELECT DISTINCT tracks.* FROM playlist_tracks " +
+            "INNER JOIN tracks ON tracks.id = playlist_tracks.trackId",
+    )
+    fun observeAllPlaylistTracks(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :playlistId ORDER BY position ASC")
     suspend fun crossRefs(playlistId: String): List<PlaylistTrackEntity>
@@ -267,4 +325,64 @@ interface SettingDao {
 
     @Upsert
     suspend fun put(setting: SettingEntity)
+}
+
+
+@Dao
+interface NotInterestedDao {
+
+    @Query("SELECT * FROM not_interested ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<NotInterestedEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(feedback: NotInterestedEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnoring(feedback: List<NotInterestedEntity>)
+
+    @Query("DELETE FROM not_interested WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT * FROM not_interested WHERE syncedAt IS NULL")
+    suspend fun unsynced(): List<NotInterestedEntity>
+
+    @Query("UPDATE not_interested SET syncedAt = :syncedAt WHERE id IN (:ids)")
+    suspend fun markSynced(ids: List<String>, syncedAt: Long)
+}
+
+@Dao
+interface DeletionDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(deletion: DeletionEntity)
+
+    @Query("SELECT * FROM deletions WHERE syncedAt IS NULL")
+    suspend fun unsynced(): List<DeletionEntity>
+
+    @Query("UPDATE deletions SET syncedAt = :syncedAt WHERE entityId IN (:ids)")
+    suspend fun markSynced(ids: List<String>, syncedAt: Long)
+
+    @Query("SELECT entityId FROM deletions WHERE entityType = :type")
+    suspend fun idsOfType(type: String): List<String>
+}
+
+/** Reads and replaces the stored candidate pool. See [CandidatePoolEntity]. */
+@Dao
+interface CandidatePoolDao {
+
+    @Query("SELECT * FROM candidate_pool ORDER BY position ASC")
+    suspend fun load(): List<CandidatePoolEntity>
+
+    @Query("DELETE FROM candidate_pool")
+    suspend fun clear()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(candidates: List<CandidatePoolEntity>)
+
+    /** The pool is one indivisible answer: half of an old pool next to half of a new one is not. */
+    @Transaction
+    suspend fun replace(candidates: List<CandidatePoolEntity>) {
+        clear()
+        insertAll(candidates)
+    }
 }

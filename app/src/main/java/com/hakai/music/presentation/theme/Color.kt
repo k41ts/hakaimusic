@@ -1,11 +1,12 @@
 package com.hakai.music.presentation.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * HakaiMusic is monochrome by design: hierarchy comes from contrast, weight and spacing,
+ * The Monochrome theme is monochrome by design: hierarchy comes from contrast, weight and spacing,
  * never from hue. Accessibility state is always paired with an icon or label so that no
  * meaning depends on colour alone.
  */
@@ -25,60 +26,161 @@ internal object HakaiPalette {
     val Paper = Color(0xFFFAFAFA)
 }
 
-internal val HakaiDarkColors = darkColorScheme(
-    primary = HakaiPalette.White,
-    onPrimary = HakaiPalette.Black,
-    primaryContainer = HakaiPalette.Graphite,
-    onPrimaryContainer = HakaiPalette.White,
-    secondary = HakaiPalette.Bone,
-    onSecondary = HakaiPalette.Black,
-    secondaryContainer = HakaiPalette.Charcoal,
-    onSecondaryContainer = HakaiPalette.Bone,
-    tertiary = HakaiPalette.Muted,
-    onTertiary = HakaiPalette.Black,
+/**
+ * Aurora is the design the reference sets out: a near-black ground with a violet cast, one lime
+ * accent carrying every active state, and warm gradients reserved for the two places that are meant
+ * to feel like artwork — the top of Home and the featured card.
+ */
+internal object AuroraPalette {
+    val Void = Color(0xFF08070C)
+    val Surface = Color(0xFF121118)
+    val Elevated = Color(0xFF1C1A24)
+    val Card = Color(0xFF1A1822)
+    val Navigation = Color(0xFF17151E)
+    val Control = Color(0xFF241F2E)
+    val Border = Color(0xFF2A2635)
+    val Muted = Color(0xFFA8A4B4)
+    val White = Color(0xFFFFFFFF)
+    val Lime = Color(0xFFC6F24E)
+    val OnLime = Color(0xFF11160A)
+
+    val HeroPink = Color(0xFFE0559B)
+    val HeroViolet = Color(0xFF7B45D6)
+    val FeatureLilac = Color(0xFFDCA9F7)
+    val FeatureViolet = Color(0xFFAE6BE8)
+    val OnFeature = Color(0xFF1B0A26)
+
+    val HeroPinkTint = Color(0xFFF9CBE0)
+    val HeroVioletTint = Color(0xFFD6C2F5)
+
+    val PaperVoid = Color(0xFFF6F4FA)
+    val PaperSurface = Color(0xFFFFFFFF)
+    val PaperElevated = Color(0xFFEFEBF7)
+    val PaperBorder = Color(0xFFE2DEEC)
+    val PaperMuted = Color(0xFF5C5769)
+    val PaperInk = Color(0xFF14121B)
+}
+
+internal val MonochromeDarkColors = HakaiColors(
     background = HakaiPalette.Black,
-    onBackground = HakaiPalette.White,
     surface = HakaiPalette.Ink,
-    onSurface = HakaiPalette.White,
-    surfaceVariant = HakaiPalette.Charcoal,
-    onSurfaceVariant = HakaiPalette.Muted,
-    surfaceContainer = HakaiPalette.Charcoal,
-    surfaceContainerHigh = HakaiPalette.Graphite,
-    outline = HakaiPalette.Border,
-    outlineVariant = HakaiPalette.Graphite,
-    error = HakaiPalette.White,
-    onError = HakaiPalette.Black,
-    errorContainer = HakaiPalette.Graphite,
-    onErrorContainer = HakaiPalette.White,
-    inverseSurface = HakaiPalette.White,
-    inverseOnSurface = HakaiPalette.Black,
+    elevatedSurface = HakaiPalette.Graphite,
+    textPrimary = HakaiPalette.White,
+    textSecondary = HakaiPalette.Muted,
+    accent = HakaiPalette.White,
+    onAccent = HakaiPalette.Black,
+    control = HakaiPalette.Graphite,
+    onControl = HakaiPalette.White,
+    navigation = HakaiPalette.Graphite,
+    card = HakaiPalette.Charcoal,
+    chip = HakaiPalette.Charcoal,
+    onChip = HakaiPalette.Muted,
+    border = HakaiPalette.Border,
+    heroGradient = listOf(HakaiPalette.Black, HakaiPalette.Black),
+    featureGradient = listOf(HakaiPalette.Charcoal, HakaiPalette.Charcoal),
+    onFeature = HakaiPalette.White,
 )
 
-internal val HakaiLightColors = lightColorScheme(
-    primary = HakaiPalette.Black,
-    onPrimary = HakaiPalette.White,
-    primaryContainer = HakaiPalette.PaperSurface,
-    onPrimaryContainer = HakaiPalette.Black,
-    secondary = HakaiPalette.Graphite,
-    onSecondary = HakaiPalette.White,
-    secondaryContainer = HakaiPalette.PaperSurface,
-    onSecondaryContainer = HakaiPalette.Black,
-    tertiary = HakaiPalette.PaperMuted,
-    onTertiary = HakaiPalette.White,
+internal val MonochromeLightColors = HakaiColors(
     background = HakaiPalette.Paper,
-    onBackground = HakaiPalette.Black,
     surface = HakaiPalette.White,
-    onSurface = HakaiPalette.Black,
-    surfaceVariant = HakaiPalette.PaperSurface,
-    onSurfaceVariant = HakaiPalette.PaperMuted,
-    surfaceContainer = HakaiPalette.PaperSurface,
-    surfaceContainerHigh = Color(0xFFEAEAEA),
-    outline = HakaiPalette.PaperBorder,
-    outlineVariant = Color(0xFFE4E4E4),
-    error = HakaiPalette.Black,
-    onError = HakaiPalette.White,
-    errorContainer = HakaiPalette.PaperSurface,
-    onErrorContainer = HakaiPalette.Black,
-    inverseSurface = HakaiPalette.Black,
-    inverseOnSurface = HakaiPalette.White,
+    elevatedSurface = HakaiPalette.PaperSurface,
+    textPrimary = HakaiPalette.Black,
+    textSecondary = HakaiPalette.PaperMuted,
+    accent = HakaiPalette.Black,
+    onAccent = HakaiPalette.White,
+    control = HakaiPalette.PaperSurface,
+    onControl = HakaiPalette.Black,
+    navigation = HakaiPalette.PaperSurface,
+    card = HakaiPalette.PaperSurface,
+    chip = HakaiPalette.PaperSurface,
+    onChip = HakaiPalette.PaperMuted,
+    border = HakaiPalette.PaperBorder,
+    heroGradient = listOf(HakaiPalette.Paper, HakaiPalette.Paper),
+    featureGradient = listOf(HakaiPalette.PaperSurface, HakaiPalette.PaperSurface),
+    onFeature = HakaiPalette.Black,
 )
+
+internal val AuroraDarkColors = HakaiColors(
+    background = AuroraPalette.Void,
+    surface = AuroraPalette.Surface,
+    elevatedSurface = AuroraPalette.Elevated,
+    textPrimary = AuroraPalette.White,
+    textSecondary = AuroraPalette.Muted,
+    accent = AuroraPalette.Lime,
+    onAccent = AuroraPalette.OnLime,
+    control = AuroraPalette.Control,
+    onControl = AuroraPalette.White,
+    navigation = AuroraPalette.Navigation,
+    card = AuroraPalette.Card,
+    chip = AuroraPalette.Control,
+    onChip = AuroraPalette.Muted,
+    border = AuroraPalette.Border,
+    heroGradient = listOf(AuroraPalette.HeroPink, AuroraPalette.HeroViolet, AuroraPalette.Void),
+    featureGradient = listOf(AuroraPalette.FeatureLilac, AuroraPalette.FeatureViolet),
+    onFeature = AuroraPalette.OnFeature,
+)
+
+internal val AuroraLightColors = HakaiColors(
+    background = AuroraPalette.PaperVoid,
+    surface = AuroraPalette.PaperSurface,
+    elevatedSurface = AuroraPalette.PaperElevated,
+    textPrimary = AuroraPalette.PaperInk,
+    textSecondary = AuroraPalette.PaperMuted,
+    accent = AuroraPalette.Lime,
+    onAccent = AuroraPalette.OnLime,
+    control = AuroraPalette.PaperElevated,
+    onControl = AuroraPalette.PaperInk,
+    navigation = AuroraPalette.PaperSurface,
+    card = AuroraPalette.PaperSurface,
+    chip = AuroraPalette.PaperElevated,
+    onChip = AuroraPalette.PaperMuted,
+    border = AuroraPalette.PaperBorder,
+    // Tinted rather than saturated: the light scheme sets near-black text on this wash, and the
+    // dark theme's pink and violet do not leave it readable.
+    heroGradient = listOf(
+        AuroraPalette.HeroPinkTint,
+        AuroraPalette.HeroVioletTint,
+        AuroraPalette.PaperVoid,
+    ),
+    featureGradient = listOf(AuroraPalette.FeatureLilac, AuroraPalette.FeatureViolet),
+    onFeature = AuroraPalette.OnFeature,
+)
+
+/**
+ * Material's own scheme, derived from the tokens.
+ *
+ * Every component in the app already speaks Material, so deriving the scheme rather than replacing
+ * it is what lets one theme switch repaint the whole interface without a component being rewritten.
+ */
+internal fun HakaiColors.toMaterialScheme(dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = elevatedSurface,
+        onPrimaryContainer = textPrimary,
+        secondary = textPrimary,
+        onSecondary = background,
+        secondaryContainer = elevatedSurface,
+        onSecondaryContainer = textPrimary,
+        tertiary = textSecondary,
+        onTertiary = background,
+        background = background,
+        onBackground = textPrimary,
+        surface = surface,
+        onSurface = textPrimary,
+        surfaceVariant = chip,
+        onSurfaceVariant = textSecondary,
+        surfaceContainer = card,
+        surfaceContainerHigh = navigation,
+        outline = border,
+        outlineVariant = elevatedSurface,
+        error = textPrimary,
+        onError = background,
+        errorContainer = elevatedSurface,
+        onErrorContainer = textPrimary,
+        inverseSurface = textPrimary,
+        inverseOnSurface = background,
+    )
+}

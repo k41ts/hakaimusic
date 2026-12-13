@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             HakaiTheme(
+                style = settings.themeStyle,
                 themeMode = settings.themeMode,
                 grayscaleArtwork = settings.grayscaleArtwork,
             ) {

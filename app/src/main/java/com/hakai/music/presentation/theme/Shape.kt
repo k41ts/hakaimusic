@@ -4,7 +4,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
-val HakaiShapes = Shapes(
+/** Monochrome: restrained corners, closer to the printed reference it came from. */
+val MonochromeShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
@@ -13,3 +14,12 @@ val HakaiShapes = Shapes(
 )
 
 val PillShape = RoundedCornerShape(percent = 50)
+
+/** Aurora: softer, larger corners throughout, matching the reference cards and sheets. */
+val AuroraShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(26.dp),
+    extraLarge = RoundedCornerShape(34.dp),
+)

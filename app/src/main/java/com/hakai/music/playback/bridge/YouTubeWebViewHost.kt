@@ -303,12 +303,17 @@ class YouTubeWebViewHost @Inject constructor(
         playabilityStatus?.let { put("playabilityStatus", it) }
         videoDetails?.let { put("videoDetails", it) }
         streamingData?.let { put("streamingData", it) }
+        playerConfig?.let { put("playerConfig", it) }
     }.jsonObject
 
     /**
      * Named rather than an object expression so the renderer-death handling is visible to tooling
      * and to anyone reading the class list.
+     *
+     * The suppression is for a false positive: `onRenderProcessGone` is implemented below with the
+     * framework signature and returns true, yet the androidx.webkit check still reports it missing.
      */
+    @SuppressLint("MissingOnRenderProcessGone")
     private inner class PlaybackWebViewClient : WebViewClient() {
         override fun onPageFinished(view: WebView, url: String) {
             PlaybackTrace.log(

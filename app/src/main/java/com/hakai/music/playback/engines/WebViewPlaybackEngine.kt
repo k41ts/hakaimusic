@@ -14,7 +14,9 @@ import com.hakai.music.playback.bridge.BridgeCommand
 import com.hakai.music.playback.bridge.BridgeEvent
 import com.hakai.music.playback.bridge.BridgeState
 import com.hakai.music.playback.bridge.YouTubeWebViewHost
+import com.hakai.music.playback.loudness.TrackLoudness
 import com.hakai.music.playback.toTrack
+import com.hakai.music.source.youtube.PlayerResponseParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,12 +49,22 @@ class WebViewPlaybackEngine(
         val positionMs: Long = 0L,
         val durationMs: Long = C_TIME_UNSET,
         val speed: Float = 1f,
+        val volume: Float = 1f,
         val repeatMode: Int = Player.REPEAT_MODE_OFF,
         val shuffleEnabled: Boolean = false,
+        /**
+         * Item indices in the order shuffle will play them, current item first. Null when shuffle
+         * is off — which is what restores the queue's own order, rather than the list being
+         * rearranged and having to be put back.
+         */
+        val shuffleOrder: List<Int>? = null,
         val playerError: PlaybackException? = null,
     )
 
     private var engineState = EngineState()
+
+    /** Reset on every load: see [reassertPlaybackIntent]. */
+    private var reassertCount = 0
 
     /**
      * Bridge callbacks arrive on a WebView-owned thread. Collecting them on the player's own looper
@@ -98,6 +110,7 @@ class WebViewPlaybackEngine(
             .setPlayerError(engineState.playerError)
             .setContentPositionMs(engineState.positionMs)
             .setPlaybackParameters(androidx.media3.common.PlaybackParameters(engineState.speed))
+            .setVolume(engineState.volume)
             .setRepeatMode(engineState.repeatMode)
             .setShuffleModeEnabled(engineState.shuffleEnabled)
             .build()
@@ -116,6 +129,7 @@ class WebViewPlaybackEngine(
             playbackState = Player.STATE_BUFFERING,
             durationMs = C_TIME_UNSET,
         )
+        engineState = engineState.copy(shuffleOrder = if (engineState.shuffleEnabled) shuffledOrder() else null)
         return loadCurrent(startPositionMs)
     }
 
@@ -132,6 +146,7 @@ class WebViewPlaybackEngine(
         val combined = engineState.items.toMutableList().apply { addAll(at, mediaItems) }.toList()
         val shifted = if (at <= engineState.index) engineState.index + mediaItems.size else engineState.index
         engineState = engineState.copy(items = combined, index = shifted)
+        engineState = engineState.copy(shuffleOrder = if (engineState.shuffleEnabled) shuffledOrder() else null)
         invalidateState()
         return Futures.immediateVoidFuture()
     }
@@ -158,6 +173,7 @@ class WebViewPlaybackEngine(
         val removedBefore = (fromIndex until toIndex).count { it < engineState.index }
         val next = (engineState.index - removedBefore).coerceIn(0, remaining.lastIndex)
         engineState = engineState.copy(items = remaining, index = next)
+        engineState = engineState.copy(shuffleOrder = if (engineState.shuffleEnabled) shuffledOrder() else null)
         if (!currentRemoved) {
             invalidateState()
             return Futures.immediateVoidFuture()
@@ -203,9 +219,26 @@ class WebViewPlaybackEngine(
         return Futures.immediateVoidFuture()
     }
 
+    /**
+     * Shuffle was recorded here and then ignored: [advanceAfterEnd] walked the list in order, so on
+     * the engine that actually plays YouTube the shuffle button did nothing at the end of a track.
+     *
+     * The order is a permutation held beside the playlist rather than a rearrangement of it, so
+     * turning shuffle off restores the queue the user built without anything having to be undone.
+     */
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
-        engineState = engineState.copy(shuffleEnabled = shuffleModeEnabled)
+        engineState = engineState.copy(
+            shuffleEnabled = shuffleModeEnabled,
+            shuffleOrder = if (shuffleModeEnabled) shuffledOrder() else null,
+        )
         return Futures.immediateVoidFuture()
+    }
+
+    /** The item playing keeps its place; everything else is drawn at random behind it. */
+    private fun shuffledOrder(): List<Int>? {
+        if (engineState.items.isEmpty()) return null
+        val rest = engineState.items.indices.filter { it != engineState.index }.shuffled()
+        return listOf(engineState.index) + rest
     }
 
     override fun handleSetPlaybackParameters(
@@ -213,6 +246,19 @@ class WebViewPlaybackEngine(
     ): ListenableFuture<*> {
         engineState = engineState.copy(speed = playbackParameters.speed)
         return send(BridgeCommand.SetSpeed(host.currentSessionId, playbackParameters.speed))
+    }
+
+    /**
+     * The page can change its own volume, so this engine can duck and can carry a per-track
+     * loudness gain like the ExoPlayer path does. Without it the session reported no
+     * [Player.COMMAND_SET_VOLUME], and every caller that respects that command — the focus
+     * controller's ducking, the loudness normaliser — silently skipped the engine that actually
+     * plays YouTube here.
+     */
+    override fun handleSetVolume(volume: Float): ListenableFuture<*> {
+        val clamped = volume.coerceIn(0f, 1f)
+        engineState = engineState.copy(volume = clamped)
+        return send(BridgeCommand.SetVolume(host.currentSessionId, clamped))
     }
 
     override fun handleStop(): ListenableFuture<*> {
@@ -257,6 +303,7 @@ class WebViewPlaybackEngine(
                     },
                     playWhenReady = event.playing || engineState.playWhenReady,
                 )
+                if (!event.playing) reassertPlaybackIntent(event.state)
             }
 
             is BridgeEvent.Failed -> {
@@ -272,7 +319,14 @@ class WebViewPlaybackEngine(
                 )
             }
 
-            is BridgeEvent.Connected, is BridgeEvent.PlayerResponse -> return
+            is BridgeEvent.PlayerResponse -> {
+                // The page is the authority on what it is about to play, and it reports before the
+                // first frame of audio — early enough for the normaliser to have a gain ready.
+                TrackLoudness.record(event.videoId, PlayerResponseParser.loudnessDb(event.payload))
+                return
+            }
+
+            is BridgeEvent.Connected -> return
         }
         invalidateState()
     }
@@ -290,9 +344,7 @@ class WebViewPlaybackEngine(
 
         val next = when {
             engineState.repeatMode == Player.REPEAT_MODE_ONE -> engineState.index
-            engineState.index < lastIndex -> engineState.index + 1
-            engineState.repeatMode == Player.REPEAT_MODE_ALL -> 0
-            else -> null
+            else -> followingIndex(lastIndex)
         }
 
         if (next == null) {
@@ -318,6 +370,45 @@ class WebViewPlaybackEngine(
         loadCurrent(0L)
     }
 
+    /**
+     * The item after the current one, in list order or in the shuffle order, or null at the end of
+     * a queue that is not repeating.
+     */
+    private fun followingIndex(lastIndex: Int): Int? {
+        val order = engineState.shuffleOrder?.takeIf { it.size == engineState.items.size }
+            ?: (0..lastIndex).toList()
+        val position = order.indexOf(engineState.index)
+        if (position < 0) return engineState.index.takeIf { it < lastIndex }?.plus(1)
+        return when {
+            position < order.lastIndex -> order[position + 1]
+            engineState.repeatMode == Player.REPEAT_MODE_ALL -> order.first()
+            else -> null
+        }
+    }
+
+    /**
+     * Puts the page back to playing when something outside this app stopped it.
+     *
+     * The page runs inside a WebView, and Chromium applies its own audio-focus policy to the video
+     * element: another app taking focus pauses it, whatever this app's focus policy says. Every
+     * pause that comes from inside HakaiMusic — the user, the notification, the focus controller
+     * during a call — goes through `handleSetPlayWhenReady` first and clears the intent, so a page
+     * that reports paused while the intent still stands was paused by something else.
+     *
+     * Bounded per load, so a page that genuinely refuses to play is not argued with forever.
+     */
+    private fun reassertPlaybackIntent(state: BridgeState) {
+        if (!engineState.playWhenReady || state == BridgeState.IDLE) return
+        if (reassertCount >= MAX_REASSERTS_PER_LOAD) return
+        reassertCount += 1
+        PlaybackTrace.log(
+            PlaybackTrace.Stage.EXO_STATE,
+            currentVideoId(),
+            "webview reasserting play after external pause (attempt $reassertCount)",
+        )
+        send(BridgeCommand.SetPlayWhenReady(host.currentSessionId, true))
+    }
+
     private fun currentVideoId(): String? =
         engineState.items.getOrNull(engineState.index)?.toTrack()?.id
 
@@ -330,6 +421,7 @@ class WebViewPlaybackEngine(
                 "items=${engineState.items.size}",
         )
         if (videoId == null) return Futures.immediateVoidFuture()
+        reassertCount = 0
         // A new attempt clears the last one's verdict; leaving it set would keep the player in a
         // failed state it has already moved on from.
         if (engineState.playerError != null) {
@@ -363,8 +455,10 @@ class WebViewPlaybackEngine(
                             playWhenReady = engineState.playWhenReady,
                         ),
                         // The resolver mutes the page to harvest metadata silently; playing through
-                        // the same page has to undo that or the fallback engine is silent too.
-                        BridgeCommand.SetVolume(host.currentSessionId, 1f),
+                        // the same page has to undo that or the fallback engine is silent too. The
+                        // level restored is this engine's own, so a duck or a loudness gain that
+                        // was already in force survives the load.
+                        BridgeCommand.SetVolume(host.currentSessionId, engineState.volume),
                         BridgeCommand.SetSpeed(host.currentSessionId, engineState.speed),
                     ),
                 ),
@@ -405,6 +499,9 @@ class WebViewPlaybackEngine(
     }
 
     private companion object {
+        /** Enough to survive a transient interruption, few enough to give up on a page that won't. */
+        const val MAX_REASSERTS_PER_LOAD = 3
+
         const val C_TIME_UNSET = androidx.media3.common.C.TIME_UNSET
         const val C_INDEX_UNSET = androidx.media3.common.C.INDEX_UNSET
 
@@ -417,6 +514,12 @@ class WebViewPlaybackEngine(
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                // The "restart, then go back" forms. Without them Player.seekToPrevious() was not
+                // permitted on this engine and the previous button had to jump unconditionally.
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SET_VOLUME,
+                Player.COMMAND_GET_VOLUME,
                 Player.COMMAND_SEEK_TO_MEDIA_ITEM,
                 Player.COMMAND_SET_SPEED_AND_PITCH,
                 Player.COMMAND_SET_REPEAT_MODE,

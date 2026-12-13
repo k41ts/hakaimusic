@@ -19,14 +19,20 @@ import com.hakai.music.R
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.logging.PlaybackTrace
+import com.hakai.music.core.config.UserPreferences
 import com.hakai.music.di.ApplicationScope
 import com.hakai.music.playback.PlayerManager
 import com.hakai.music.playback.bridge.YouTubeWebViewHost
 import com.hakai.music.playback.engines.ResolvingStreamDataSourceFactory
+import com.hakai.music.playback.focus.PlaybackFocusController
+import com.hakai.music.playback.loudness.VolumeController
 import com.hakai.music.source.api.StreamResolver
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -47,9 +53,13 @@ class PlaybackService : MediaLibraryService() {
 
     @Inject @ApplicationScope lateinit var applicationScope: CoroutineScope
 
+    @Inject lateinit var userPreferences: UserPreferences
+
     private var player: ExoPlayer? = null
     private var playerManager: PlayerManager? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var focusController: PlaybackFocusController? = null
+    private var volumeController: VolumeController? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -65,10 +75,17 @@ class PlaybackService : MediaLibraryService() {
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA)
                     .build(),
-                /* handleAudioFocus = */ true,
+                // Focus is owned by PlaybackFocusController instead: Media3's built-in handling
+                // pauses for any app that takes focus, including another app's video, and it only
+                // ever covers this player rather than the WebView engine as well.
+                /* handleAudioFocus = */ false,
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Previous restarts the track before it goes back to the one before it. Past this
+            // window the button is a jump; inside it, it is "start this again", which is what a
+            // listener means when they press it a few seconds into a song.
+            .setMaxSeekToPreviousPositionMs(MAX_SEEK_TO_PREVIOUS_MS)
             .build()
 
         player = exoPlayer
@@ -77,12 +94,32 @@ class PlaybackService : MediaLibraryService() {
             .build()
         mediaLibrarySession = session
 
+        val volume = VolumeController()
+        volumeController = volume
+        volume.attach(exoPlayer)
+        applicationScope.launch {
+            userPreferences.settings
+                .map { it.normalizeLoudness }
+                .distinctUntilChanged()
+                .collect { volume.setEnabled(it) }
+        }
+
+        val focus = PlaybackFocusController(this, mainLooper, volume)
+        focusController = focus
+        focus.attach(exoPlayer)
+
         playerManager = PlayerManager(
             exoPlayer = exoPlayer,
             webViewHost = webViewHost,
             scope = applicationScope,
             looper = mainLooper,
-            onPlayerSwapped = { swapped -> session.player = swapped },
+            onPlayerSwapped = { swapped ->
+                session.player = swapped
+                // The focus policy and the volume policy both act on whatever is actually making
+                // sound, so both follow the swap.
+                focus.attach(swapped)
+                volume.attach(swapped)
+            },
         )
 
         setMediaNotificationProvider(
@@ -115,6 +152,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        focusController?.release()
+        focusController = null
+        volumeController?.release()
+        volumeController = null
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         // PlayerManager owns both engines, including the ExoPlayer instance.
@@ -242,6 +283,9 @@ class PlaybackService : MediaLibraryService() {
 }
 
 private const val PLAYBACK_CHANNEL_ID = "hakai.playback"
+
+/** Sonora uses the same three seconds, and so does most of the field; it reads as natural. */
+private const val MAX_SEEK_TO_PREVIOUS_MS = 3_000L
 
 private fun nextRepeatMode(current: Int): Int = when (current) {
     Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL

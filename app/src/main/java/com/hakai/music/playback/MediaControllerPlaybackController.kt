@@ -102,7 +102,12 @@ class MediaControllerPlaybackController @Inject constructor(
 
     override fun skipToNext() = withController { it.seekToNextMediaItem() }
 
-    override fun skipToPrevious() = withController { it.seekToPreviousMediaItem() }
+    /**
+     * `seekToPrevious`, not `seekToPreviousMediaItem`: past the player's
+     * `maxSeekToPreviousPositionMs` this restarts the current track instead of jumping, which is
+     * what pressing back a few seconds into a song is asking for.
+     */
+    override fun skipToPrevious() = withController { it.seekToPrevious() }
 
     override fun skipToQueueIndex(index: Int) = withController { player ->
         if (index in 0 until player.mediaItemCount) player.seekTo(index, 0L)

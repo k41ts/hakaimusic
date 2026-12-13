@@ -6,6 +6,7 @@ import com.hakai.music.core.error.AppException
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.logging.PlaybackTrace
+import com.hakai.music.playback.loudness.TrackLoudness
 import com.hakai.music.core.util.Clock
 import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
@@ -145,7 +146,10 @@ class DirectStreamResolver @Inject constructor(
                     "audioOnly=${available.count { it.audioOnly }} itags=${available.map { it.itag }}",
             )
             val picked = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
-            if (picked != null) return client to picked
+            if (picked != null) {
+                TrackLoudness.record(trackId, PlayerResponseParser.loudnessDb(response))
+                return client to picked
+            }
             lastError = noFormatError(purpose)
         }
         throw AppException(lastError ?: noFormatError(purpose))

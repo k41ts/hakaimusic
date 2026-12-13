@@ -104,4 +104,30 @@ class PlayerResponseParserTest {
         assertTrue(formats.isEmpty())
         assertNull(PlayerResponseParser.pickAudioFormat(formats, preferHighQuality = true))
     }
+    @Test
+    fun `loudness comes from the audio config`() {
+        val response = parse("""{"playerConfig":{"audioConfig":{"loudnessDb":7.5}}}""")
+        assertEquals(7.5, PlayerResponseParser.loudnessDb(response)!!, 0.0001)
+    }
+
+    @Test
+    fun `the perceptual measurement wins when both are present`() {
+        val response = parse(
+            """{"playerConfig":{"audioConfig":{"loudnessDb":7.5,"perceptualLoudnessDb":-2.25}}}""",
+        )
+        assertEquals(-2.25, PlayerResponseParser.loudnessDb(response)!!, 0.0001)
+    }
+
+    @Test
+    fun `a response without an audio config has no loudness`() {
+        assertNull(PlayerResponseParser.loudnessDb(parse("""{"videoDetails":{"videoId":"abc"}}""")))
+        assertNull(PlayerResponseParser.loudnessDb(parse("""{"playerConfig":{}}""")))
+    }
+
+    @Test
+    fun `a non-numeric loudness is discarded rather than guessed at`() {
+        val response = parse("""{"playerConfig":{"audioConfig":{"loudnessDb":"quite loud"}}}""")
+        assertNull(PlayerResponseParser.loudnessDb(response))
+    }
+
 }

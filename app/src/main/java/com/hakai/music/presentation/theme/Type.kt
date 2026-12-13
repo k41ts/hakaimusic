@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.hakai.music.R
 
@@ -20,7 +21,8 @@ val PixelFontFamily = FontFamily(
 
 private val Sans = FontFamily.SansSerif
 
-val HakaiTypography = Typography(
+/** Monochrome keeps the pixel wordmark for display sizes. */
+val MonochromeTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = PixelFontFamily,
         fontWeight = FontWeight.Bold,
@@ -91,3 +93,56 @@ val HakaiTypography = Typography(
         letterSpacing = 0.5.sp,
     ),
 )
+
+/**
+ * Aurora has no display face of its own: the reference is set entirely in a clean sans, and the
+ * pixel wordmark would fight the soft, rounded surfaces around it.
+ */
+val AuroraTypography = MonochromeTypography.copy(
+    displayLarge = TextStyle(
+        fontFamily = Sans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        lineHeight = 38.sp,
+    ),
+    displayMedium = TextStyle(
+        fontFamily = Sans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        lineHeight = 34.sp,
+    ),
+    displaySmall = TextStyle(
+        fontFamily = Sans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 19.sp,
+        lineHeight = 26.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = Sans,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.3.sp,
+    ),
+)
+
+/**
+ * The Aurora wordmark.
+ *
+ * Light weight with generous tracking, set a little smaller than a heading would be. The width is
+ * what carries it: letters given room read as a mark, where the same word set tight and heavy reads
+ * as a title and competes with the gradient behind it. `em`-based tracking so the spacing scales
+ * with the user's font size instead of drifting apart at large accessibility settings.
+ */
+val AuroraWordmark = TextStyle(
+    fontFamily = Sans,
+    // Normal rather than Light: the mark sits on a saturated gradient, and hairline strokes lose
+    // too much of their contrast against the pink end of it.
+    fontWeight = FontWeight.Normal,
+    fontSize = 22.sp,
+    lineHeight = 30.sp,
+    letterSpacing = 0.42.em,
+)
+
+/** Monochrome keeps its pixel face: there, the wordmark *is* the theme. */
+val MonochromeWordmark = MonochromeTypography.displayLarge

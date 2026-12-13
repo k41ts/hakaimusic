@@ -59,6 +59,7 @@ class RoomLibraryRepositoryTest {
             listeningEventDao = database.listeningEventDao(),
             playlistDao = database.playlistDao(),
             queueDao = database.queueDao(),
+            deletionDao = database.deletionDao(),
             searchHistoryDao = database.searchHistoryDao(),
             settingDao = database.settingDao(),
             clock = FixedClock(),

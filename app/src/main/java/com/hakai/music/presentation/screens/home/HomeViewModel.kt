@@ -11,6 +11,9 @@ import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
 import com.hakai.music.domain.repository.CatalogRepository
 import com.hakai.music.domain.repository.LibraryRepository
+import com.hakai.music.domain.repository.PlaybackController
+import com.hakai.music.domain.repository.RecommendationRepository
+import com.hakai.music.domain.repository.Recommendations
 import com.hakai.music.presentation.UiState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -23,25 +26,32 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
+/** The context row: what to listen to after the track in hand. */
+data class AlsoLike(val seedTitle: String, val tracks: List<Track>)
+
 data class HomeContent(
-    val trending: List<Track>,
+    /** The main row: personally ranked, or generally popular when there is nothing to rank. */
+    val topDaily: List<Track>,
+    /** Discovery only — nothing here has been played on this device. Empty until personalised. */
+    val curated: List<Track>,
     val recent: List<HistoryEntry>,
     /**
-     * Whether [trending] was shaped by this device's own listening rather than by generic
+     * Whether [topDaily] was shaped by this device's own listening rather than by generic
      * discovery. The header follows it, so a new user is never shown someone else's popularity as
      * if it were their own taste.
      */
     val personalized: Boolean = false,
 )
 
-/** Home mood chips. They map onto a search query because YouTube has no stable "home" for guests. */
+/** Home mood chips. Everything but [TOP_DAILY] maps onto a search; Top Daily is ranked locally. */
 enum class HomeMood(val label: String, val query: String) {
-    /** Ranked locally from listening history; [query] is only the fallback for a new user. */
+    /** Served by the recommendation engine; [query] is unused for this one. */
     TOP_DAILY("Top Daily", "music"),
     NEW_RELEASE("New Release", "new music this week"),
     TRENDING("Trending", "trending music"),
@@ -51,7 +61,9 @@ enum class HomeMood(val label: String, val query: String) {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
+    private val recommendationRepository: RecommendationRepository,
     libraryRepository: LibraryRepository,
+    playbackController: PlaybackController,
 ) : ViewModel() {
 
     private val _mood = MutableStateFlow(HomeMood.TOP_DAILY)
@@ -67,55 +79,70 @@ class HomeViewModel @Inject constructor(
 
     private val history = libraryRepository.observeHistory(RECENT_LIMIT)
 
-    private val topDaily = libraryRepository.observeTopDaily(TOP_DAILY_LIMIT).stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-        initialValue = emptyList(),
-    )
-
     /**
-     * The handful of artists worth widening Home with.
-     *
-     * Keyed on the artist names rather than on the ranking itself, so finishing one more track by
-     * someone already listened to does not fire a fresh round of searches. The network side of
-     * Home only moves when the user's taste actually moves.
-     */
-    private val recentArtists: Flow<List<String>> = topDaily
-        .map { ranked ->
-            ranked.mapNotNull { it.artist?.trim()?.takeIf(String::isNotEmpty) }
-                .distinctBy { it.lowercase() }
-                .take(ARTIST_SEED_COUNT)
-        }
-        .distinctUntilChanged()
-
-    /**
-     * What Home fetches from the network: either the mood's own query, or — for Top Daily once
-     * there is a listening history — tracks by the artists that history is made of.
+     * The seed for the context row: what is playing, or failing that the last thing played. Only
+     * the id is watched, so the row is not rebuilt on every position tick.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val discovery: Flow<UiState<List<Track>>> =
-        combine(_mood, recentArtists, retries) { mood, artists, _ -> mood to artists }
-            .flatMapLatest { (mood, artists) ->
-                flow {
-                    emit(UiState.Loading)
-                    emit(fetchDiscovery(mood, artists))
+    val alsoLike: StateFlow<AlsoLike?> = combine(
+        playbackController.state.map { it.track }.distinctUntilChanged { a, b -> a?.id == b?.id },
+        history,
+    ) { playing, recent -> playing ?: recent.firstOrNull()?.track }
+        .distinctUntilChanged { a, b -> a?.id == b?.id }
+        .flatMapLatest { seed ->
+            if (seed == null) {
+                flowOf<AlsoLike?>(null)
+            } else {
+                flow<AlsoLike?> {
+                    emit(null)
+                    val ranked = recommendationRepository.youMightAlsoLike(seed, ALSO_LIKE_LIMIT)
+                    emit(ranked.tracks.takeIf { it.isNotEmpty() }?.let { AlsoLike(seed.title, it) })
+                }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = null,
+        )
+
+    /**
+     * The engine's own output. It re-emits whenever listening moves, which is what makes Top Daily
+     * and Curated change while the app is open rather than at the next launch.
+     */
+    private val recommendations: Flow<Recommendations> =
+        recommendationRepository.observeRecommendations(TOP_DAILY_LIMIT, CURATED_LIMIT)
+
+    /**
+     * What Home shows for the mood in hand: the recommendation engine for Top Daily, a plain
+     * search for the other chips.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val moodContent: Flow<UiState<Recommendations>> =
+        combine(_mood, retries) { mood, _ -> mood }
+            .flatMapLatest { mood ->
+                if (mood == HomeMood.TOP_DAILY) {
+                    recommendations.map { UiState.Content(it) }
+                } else {
+                    flow {
+                        emit(UiState.Loading)
+                        emit(fetchMood(mood))
+                    }
                 }
             }
 
     /**
-     * Composed rather than assigned from several places: the ranking, the history and the network
-     * result each arrive on their own schedule, and letting them all write one mutable state meant
-     * whichever landed last won — which is how a personalised Home kept being overwritten by the
-     * generic fetch it had already replaced.
+     * Composed rather than assigned from several places: the recommendations and the history each
+     * arrive on their own schedule, and letting them both write one mutable state meant whichever
+     * landed last won.
      */
     val state: StateFlow<UiState<HomeContent>> =
-        combine(discovery, topDaily, history, _mood) { discovered, ranked, recent, mood ->
-            compose(discovered, ranked, recent, mood)
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading,
-        )
+        combine(moodContent, history) { content, recent -> compose(content, recent) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading,
+            )
 
     fun selectMood(mood: HomeMood) {
         _mood.value = mood
@@ -126,69 +153,54 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun compose(
-        discovered: UiState<List<Track>>,
-        ranked: List<Track>,
+        content: UiState<Recommendations>,
         recent: List<HistoryEntry>,
-        mood: HomeMood,
-    ): UiState<HomeContent> {
-        val personalized = mood == HomeMood.TOP_DAILY && ranked.isNotEmpty()
-        val discoveredTracks = (discovered as? UiState.Content)?.value.orEmpty()
-
-        // What the user has actually been listening to leads, and artist-related discovery fills in
-        // behind it. The ranking is already ordered, so this is a concatenation, not a second pass.
-        val tracks = if (personalized) ranked + discoveredTracks else discoveredTracks
-        val deduped = tracks.distinctBy { it.id }
-
-        return when {
-            deduped.isNotEmpty() -> UiState.Content(HomeContent(deduped, recent, personalized))
-            // A failed fetch is only a failure when there was nothing local to show instead.
-            discovered is UiState.Failed -> discovered
-            discovered is UiState.Offline -> UiState.Offline
-            discovered is UiState.Loading -> UiState.Loading
-            else -> UiState.Empty
-        }
-    }
-
-    private suspend fun fetchDiscovery(mood: HomeMood, artists: List<String>): UiState<List<Track>> =
-        try {
-            val tracks = if (mood == HomeMood.TOP_DAILY && artists.isNotEmpty()) {
-                relatedToRecentArtists(artists)
+    ): UiState<HomeContent> = when (content) {
+        is UiState.Content -> {
+            val value = content.value
+            if (value.topDaily.isEmpty()) {
+                UiState.Empty
             } else {
-                searchTracks(mood.query, DISCOVERY_LIMIT)
+                UiState.Content(
+                    HomeContent(
+                        topDaily = value.topDaily,
+                        curated = value.curated,
+                        recent = recent,
+                        personalized = value.personalized,
+                    ),
+                )
             }
-            if (tracks.isEmpty()) UiState.Empty else UiState.Content(tracks)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (throwable: Throwable) {
-            UiState.Failed((throwable as? AppException)?.error ?: throwable.toAppError())
         }
 
-    /**
-     * One search per recent artist, interleaved so a single prolific artist cannot take the whole
-     * row. If every search fails the caller sees an empty list and the local ranking still stands.
-     */
-    private suspend fun relatedToRecentArtists(artists: List<String>): List<Track> {
-        val perArtist = artists.map { artist ->
-            runCatching { searchTracks(artist, PER_ARTIST_LIMIT) }.getOrDefault(emptyList())
-        }
-        return (0 until PER_ARTIST_LIMIT)
-            .flatMap { index -> perArtist.mapNotNull { it.getOrNull(index) } }
-            .distinctBy { it.id }
+        is UiState.Failed -> content
+        UiState.Offline -> UiState.Offline
+        UiState.Loading -> UiState.Loading
+        UiState.Empty -> UiState.Empty
     }
 
-    private suspend fun searchTracks(query: String, limit: Int): List<Track> =
-        catalogRepository.search(query, null, SearchFilter.TRACKS)
+    private suspend fun fetchMood(mood: HomeMood): UiState<Recommendations> = try {
+        val tracks = catalogRepository.search(mood.query, null, SearchFilter.TRACKS)
             .results
             .filterIsInstance<SearchResult.TrackResult>()
             .map { it.track }
-            .take(limit)
+            .take(TOP_DAILY_LIMIT)
+        if (tracks.isEmpty()) {
+            UiState.Empty
+        } else {
+            // A mood chip is a search, not a ranking: it is never presented as personal.
+            UiState.Content(Recommendations(tracks, emptyList(), personalized = false))
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (throwable: Throwable) {
+        UiState.Failed((throwable as? AppException)?.error ?: throwable.toAppError())
+    }
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
         const val RECENT_LIMIT = 20
         const val TOP_DAILY_LIMIT = 25
-        const val ARTIST_SEED_COUNT = 3
-        const val PER_ARTIST_LIMIT = 8
-        const val DISCOVERY_LIMIT = 25
+        const val CURATED_LIMIT = 12
+        const val ALSO_LIKE_LIMIT = 10
     }
 }

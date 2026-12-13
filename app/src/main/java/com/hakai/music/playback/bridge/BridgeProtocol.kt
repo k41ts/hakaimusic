@@ -127,4 +127,5 @@ internal data class RawPlayerResponse(
     val playabilityStatus: JsonElement? = null,
     val videoDetails: JsonElement? = null,
     val streamingData: JsonElement? = null,
+    val playerConfig: JsonElement? = null,
 )

@@ -6,6 +6,7 @@ import com.hakai.music.core.error.AppException
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.logging.PlaybackTrace
+import com.hakai.music.playback.loudness.TrackLoudness
 import com.hakai.music.core.util.Clock
 import com.hakai.music.playback.bridge.BridgeCommand
 import com.hakai.music.playback.bridge.BridgeEvent
@@ -112,6 +113,8 @@ class WebViewStreamResolver @Inject constructor(
             PlaybackTrace.warn(PlaybackTrace.Stage.PLAYABILITY, trackId, "error=$error")
             throw AppException(error)
         }
+
+        TrackLoudness.record(trackId, PlayerResponseParser.loudnessDb(response))
 
         val preferHighQuality = preferences.settings.firstOrNull()?.preferHighQualityAudio ?: true
         val available = PlayerResponseParser.formats(response)

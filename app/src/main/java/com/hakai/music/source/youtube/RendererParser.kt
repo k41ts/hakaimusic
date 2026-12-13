@@ -28,6 +28,16 @@ object RendererParser {
         "playlistPanelVideoRenderer",
     )
 
+    /**
+     * The replacement for `compactVideoRenderer`.
+     *
+     * YouTube moved related videos onto a view-model format, and because this parser only knew the
+     * old renderer names the related-tracks strategy silently returned nothing at all — measured on
+     * a device as `related <id> -> 0 results` against a response holding 24 `lockupViewModel`
+     * entries. Being additive, the old renderers keep working wherever they still appear.
+     */
+    private const val LOCKUP_VIEW_MODEL = "lockupViewModel"
+
     private const val PLAYLIST_RENDERER = "playlistRenderer"
     private const val GRID_PLAYLIST_RENDERER = "gridPlaylistRenderer"
     private const val CHANNEL_RENDERER = "channelRenderer"
@@ -38,6 +48,7 @@ object RendererParser {
         walk(root) { key, value ->
             val result = when (key) {
                 in TRACK_RENDERERS -> parseTrack(value)?.let(SearchResult::TrackResult)
+                LOCKUP_VIEW_MODEL -> parseLockup(value)?.let(SearchResult::TrackResult)
                 PLAYLIST_RENDERER, GRID_PLAYLIST_RENDERER -> parsePlaylist(value)
                 CHANNEL_RENDERER -> parseChannel(value)
                 else -> null
@@ -77,6 +88,44 @@ object RendererParser {
             thumbnailUrl = renderer.bestThumbnail(),
             durationMs = renderer.readText("lengthText")?.let(::parseDurationLabel)
                 ?: renderer.stringOrNull("lengthSeconds")?.toLongOrNull()?.times(1000L),
+            source = TrackSource.YOUTUBE,
+            addedAt = null,
+        )
+    }
+
+    /**
+     * A video in the view-model format.
+     *
+     * The id is looked for in three places because the field moved once already: `contentId` on the
+     * lockup, any nested `videoId`, and failing both the `/vi/<id>/` segment of the thumbnail URL,
+     * which is stable regardless of how the surrounding JSON is arranged.
+     */
+    private fun parseLockup(renderer: JsonObject): Track? {
+        // Playlists and channels use the same wrapper; only videos are tracks.
+        val contentType = renderer.stringOrNull("contentType")
+        if (contentType != null && !contentType.contains("VIDEO")) return null
+
+        val metadata = renderer.findFirst("lockupMetadataViewModel") ?: return null
+        val title = metadata["title"]?.asObject()?.stringOrNull("content") ?: return null
+        val id = renderer.stringOrNull("contentId")
+            ?: renderer.findFirstValue("videoId")
+            ?: renderer.lockupThumbnail()?.videoIdFromThumbnailUrl()
+            ?: return null
+
+        val uploader = metadata.findFirst("contentMetadataViewModel")
+            ?.get("metadataRows")?.asArray()?.firstOrNull()?.asObject()
+            ?.get("metadataParts")?.asArray()?.firstOrNull()?.asObject()
+            ?.get("text")?.asObject()?.stringOrNull("content")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+        return Track(
+            id = id,
+            title = title,
+            artist = uploader,
+            channelId = findChannelId(metadata),
+            thumbnailUrl = renderer.lockupThumbnail(),
+            durationMs = renderer.lockupDuration(),
             source = TrackSource.YOUTUBE,
             addedAt = null,
         )
@@ -127,6 +176,15 @@ object RendererParser {
         return seconds * 1000L
     }
 
+    /** The first object under [node] stored at [key], at any depth. */
+    private fun findFirst(node: JsonObject, key: String): JsonObject? {
+        var found: JsonObject? = null
+        walk(node) { foundKey, value ->
+            if (found == null && foundKey == key) found = value
+        }
+        return found
+    }
+
     private fun findChannelId(node: JsonObject): String? {
         var found: String? = null
         walk(node) { key, value ->
@@ -139,6 +197,33 @@ object RendererParser {
      * Depth-first walk over every object in the tree, reporting each `key -> object` pair.
      * Depth is bounded because these responses are machine-generated and can nest deeply.
      */
+    /**
+     * Every renderer-shaped key in a response, with counts.
+     *
+     * A diagnostic, not a parsing path: YouTube renames and replaces renderers, and when a strategy
+     * silently returns nothing this is what says whether the response was empty or merely shaped
+     * differently than the parser expects.
+     */
+    fun rendererHistogram(root: JsonObject): Map<String, Int> {
+        val counts = mutableMapOf<String, Int>()
+        walk(root) { key, _ ->
+            if (key.endsWith("Renderer") || key.endsWith("ViewModel")) {
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+        }
+        return counts
+    }
+
+    internal fun firstObject(root: JsonObject, key: String): JsonObject? = findFirst(root, key)
+
+    internal fun firstValue(root: JsonObject, key: String): String? {
+        var found: String? = null
+        walk(root) { _, value ->
+            if (found == null) found = value.stringOrNull(key)
+        }
+        return found
+    }
+
     private fun walk(node: JsonElement, depth: Int = 0, visit: (String, JsonObject) -> Unit) {
         if (depth > MAX_DEPTH) return
         when (node) {
@@ -157,6 +242,8 @@ object RendererParser {
 
 private fun JsonElement.asObject(): JsonObject? = this as? JsonObject
 
+private fun JsonElement.asArray(): JsonArray? = this as? JsonArray
+
 private fun JsonObject.stringOrNull(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotBlank() }
 
@@ -169,6 +256,27 @@ private fun JsonObject.readRuns(): String? {
     val joined = runs.mapNotNull { (it as? JsonObject)?.stringOrNull("text") }.joinToString("")
     return joined.takeIf { it.isNotBlank() }
 }
+
+private fun JsonObject.findFirst(key: String): JsonObject? = RendererParser.firstObject(this, key)
+
+private fun JsonObject.findFirstValue(key: String): String? = RendererParser.firstValue(this, key)
+
+/** Largest `image.sources[].url` in a view-model subtree. */
+private fun JsonObject.lockupThumbnail(): String? =
+    findFirst("image")
+        ?.get("sources")?.asArray()
+        ?.mapNotNull { it.asObject()?.stringOrNull("url") }
+        ?.lastOrNull()
+
+/** The `12:34` overlay badge a video lockup carries. */
+private fun JsonObject.lockupDuration(): Long? =
+    findFirst("thumbnailBadgeViewModel")
+        ?.stringOrNull("text")
+        ?.let(RendererParser::parseDurationLabel)
+
+/** `https://i.ytimg.com/vi/<id>/…` — the id survives whatever shape the JSON takes. */
+private fun String.videoIdFromThumbnailUrl(): String? =
+    Regex("/vi/([A-Za-z0-9_-]{11})/").find(this)?.groupValues?.get(1)
 
 private fun JsonObject.bestThumbnail(): String? {
     val containers = listOfNotNull(

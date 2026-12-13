@@ -3,6 +3,7 @@ package com.hakai.music.source.youtube
 import com.hakai.music.core.error.AppError
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -99,6 +100,19 @@ object PlayerResponseParser {
         } else {
             pool.minByOrNull { it.bitrate ?: Int.MAX_VALUE }
         }
+    }
+
+    /**
+     * How much louder than YouTube's own reference level this upload is, in dB, or null when the
+     * response does not say.
+     *
+     * `perceptualLoudnessDb` is preferred where present: it is the same measurement expressed
+     * against the level YouTube actually targets on playback, which is what a normaliser wants.
+     */
+    fun loudnessDb(response: JsonObject): Double? {
+        val audio = response["playerConfig"]?.jsonObject?.get("audioConfig")?.jsonObject ?: return null
+        val value = audio["perceptualLoudnessDb"] ?: audio["loudnessDb"] ?: return null
+        return value.jsonPrimitive.doubleOrNull?.takeIf { it.isFinite() }
     }
 
     /**

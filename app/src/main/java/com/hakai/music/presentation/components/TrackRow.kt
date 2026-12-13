@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +29,10 @@ import com.hakai.music.presentation.theme.HakaiTheme
 /**
  * @param isCurrent draws an equaliser glyph and bumps the title weight, so the currently playing
  * row stays distinguishable without relying on colour.
+ * @param onMenuClick when given, the row ends in an overflow button that opens the track's action
+ * menu. It is a button of its own, so it never starts playback the way tapping the row does.
+ * @param trailing replaces the row's own trailing control outright — for the queue, which has its
+ * own reorder and remove affordances.
  */
 @Composable
 fun TrackRow(
@@ -36,6 +41,7 @@ fun TrackRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     isCurrent: Boolean = false,
+    onMenuClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -84,10 +90,21 @@ fun TrackRow(
             )
         }
 
-        if (trailing != null) {
-            trailing()
-        } else {
-            IconButton(
+        when {
+            trailing != null -> trailing()
+
+            onMenuClick != null -> IconButton(
+                onClick = onMenuClick,
+                modifier = Modifier.size(HakaiTheme.spacing.minTouchTarget),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.cd_track_actions, track.title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            else -> IconButton(
                 onClick = onClick,
                 modifier = Modifier.size(HakaiTheme.spacing.minTouchTarget),
             ) {

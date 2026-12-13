@@ -13,10 +13,12 @@ enum class LogArea(val tag: String) {
     SEARCH("[SEARCH]"),
     RESOLVE("[RESOLVE]"),
     PLAYER("[PLAYER]"),
+    FOCUS("[FOCUS]"),
     DOWNLOAD("[DOWNLOAD]"),
     WEBVIEW("[WEBVIEW]"),
     DATABASE("[DATABASE]"),
     CONFIG("[CONFIG]"),
+    CLOUD("[CLOUD]"),
 }
 
 object HakaiLog {

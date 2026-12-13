@@ -8,6 +8,19 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+/**
+ * Firebase is optional at build time.
+ *
+ * The google-services plugin fails the build outright when `google-services.json` is missing, which
+ * would make a checkout without Firebase credentials unbuildable. Applying it only when the file is
+ * present keeps the app compiling and running for anyone without a Firebase project — cloud sync
+ * simply reports itself unavailable at runtime. Drop the file in and the plugin takes effect.
+ */
+val firebaseConfig = file("google-services.json")
+if (firebaseConfig.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -58,6 +71,10 @@ android {
         buildConfig = true
     }
 
+    defaultConfig {
+        buildConfigField("boolean", "FIREBASE_CONFIGURED", firebaseConfig.exists().toString())
+    }
+
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
@@ -77,6 +94,10 @@ android {
         warningsAsErrors = true
         abortOnError = true
         checkDependencies = true
+        // "A newer version exists" is not a defect in this code, and with warningsAsErrors it
+        // turned every new upstream release into a red build: 36 of the 39 errors were these.
+        // Upgrades are a decision taken on purpose, not something lint should force.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
     }
 }
 
@@ -132,7 +153,15 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.serialization.json)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.google.identity.googleid)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

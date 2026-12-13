@@ -2,6 +2,7 @@ package com.hakai.music.domain.repository
 
 import com.hakai.music.domain.model.HistoryEntry
 import com.hakai.music.domain.model.ListeningEvent
+import com.hakai.music.domain.model.ListeningRecord
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueSnapshot
 import com.hakai.music.domain.model.SearchHistoryEntry
@@ -29,6 +30,12 @@ interface LibraryRepository {
      */
     suspend fun recordListeningEvent(event: ListeningEvent)
 
+    /**
+     * The listening log since [sinceMillis], joined to its tracks. This is the raw material the
+     * taste profile is built from, and the reason the profile never needs a store of its own.
+     */
+    fun observeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>>
+
     /** The locally ranked Top Daily row. Empty until there is enough listening to rank. */
     fun observeTopDaily(limit: Int): Flow<List<Track>>
 
@@ -42,6 +49,9 @@ interface LibraryRepository {
     suspend fun clearSearchHistory()
 
     fun observePlaylists(): Flow<List<Playlist>>
+
+    /** Every track across every local playlist, for the taste profile. */
+    fun observeAllPlaylistTracks(): Flow<List<Track>>
 
     fun observePlaylist(playlistId: String): Flow<Playlist?>
 

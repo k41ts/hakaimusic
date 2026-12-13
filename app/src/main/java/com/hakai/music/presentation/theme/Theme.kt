@@ -33,12 +33,33 @@ val LocalHakaiSpacing = staticCompositionLocalOf { HakaiSpacing() }
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 
 /** When on, photography is desaturated so artwork joins the monochrome system. */
-val LocalGrayscaleArtwork = staticCompositionLocalOf { true }
+val LocalGrayscaleArtwork = staticCompositionLocalOf { false }
 
+/**
+ * How much of the bottom of the screen the floating chrome — the strip and the navigation pill —
+ * is currently covering.
+ *
+ * Anything that draws at the bottom of a screen rather than inside its scrolling content needs this
+ * to clear the chrome. The shell owns the number because the shell is what decides whether either
+ * piece is on screen.
+ */
+val LocalChromeInset = staticCompositionLocalOf { 0.dp }
+
+/**
+ * The one place a theme is assembled.
+ *
+ * A theme is four things — colours, type, shapes and decor — and they are chosen together here so
+ * that no screen ever has to ask which theme is running. Adding a third theme means adding a branch
+ * in this function and a set of tokens; it does not mean touching a component.
+ *
+ * Theme is presentation only. Nothing on this path reaches playback, the queue, downloads,
+ * favourites, the listening log or the media session.
+ */
 @Composable
 fun HakaiTheme(
+    style: HakaiThemeStyle = HakaiThemeStyle.AURORA,
     themeMode: ThemeMode = ThemeMode.DARK,
-    grayscaleArtwork: Boolean = true,
+    grayscaleArtwork: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -47,15 +68,44 @@ fun HakaiTheme(
         ThemeMode.LIGHT -> false
     }
 
+    val colors = when {
+        style == HakaiThemeStyle.AURORA && dark -> AuroraDarkColors
+        style == HakaiThemeStyle.AURORA -> AuroraLightColors
+        dark -> MonochromeDarkColors
+        else -> MonochromeLightColors
+    }
+
+    val decor = when (style) {
+        HakaiThemeStyle.AURORA -> HakaiDecor(
+            heroHeader = true,
+            circularPlayerArtwork = true,
+            wordmark = AuroraWordmark,
+        )
+
+        HakaiThemeStyle.MONOCHROME -> HakaiDecor(
+            heroHeader = false,
+            circularPlayerArtwork = false,
+            wordmark = MonochromeWordmark,
+        )
+    }
+
     CompositionLocalProvider(
         LocalHakaiSpacing provides HakaiSpacing(),
         LocalIsDarkTheme provides dark,
         LocalGrayscaleArtwork provides grayscaleArtwork,
+        LocalHakaiColors provides colors,
+        LocalHakaiDecor provides decor,
     ) {
         MaterialTheme(
-            colorScheme = if (dark) HakaiDarkColors else HakaiLightColors,
-            typography = HakaiTypography,
-            shapes = HakaiShapes,
+            colorScheme = colors.toMaterialScheme(dark),
+            typography = when (style) {
+                HakaiThemeStyle.AURORA -> AuroraTypography
+                HakaiThemeStyle.MONOCHROME -> MonochromeTypography
+            },
+            shapes = when (style) {
+                HakaiThemeStyle.AURORA -> AuroraShapes
+                HakaiThemeStyle.MONOCHROME -> MonochromeShapes
+            },
             content = content,
         )
     }
@@ -70,4 +120,13 @@ object HakaiTheme {
 
     val grayscaleArtwork: Boolean
         @Composable @ReadOnlyComposable get() = LocalGrayscaleArtwork.current
+
+    val chromeInset: Dp
+        @Composable @ReadOnlyComposable get() = LocalChromeInset.current
+
+    val colors: HakaiColors
+        @Composable @ReadOnlyComposable get() = LocalHakaiColors.current
+
+    val decor: HakaiDecor
+        @Composable @ReadOnlyComposable get() = LocalHakaiDecor.current
 }

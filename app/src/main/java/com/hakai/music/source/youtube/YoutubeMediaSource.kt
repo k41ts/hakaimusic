@@ -3,6 +3,8 @@ package com.hakai.music.source.youtube
 import com.hakai.music.domain.model.Channel
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
+import com.hakai.music.core.logging.HakaiLog
+import com.hakai.music.core.logging.LogArea
 import com.hakai.music.domain.model.SearchPage
 import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
@@ -80,9 +82,23 @@ class YoutubeMediaSource @Inject constructor(
 
     override suspend fun getRelated(id: String, continuation: String?): SearchPage {
         val response = client.next(videoId = id, playlistId = null, continuation = continuation)
+        val results = RendererParser.parseResults(response)
+            .filterNot { it is SearchResult.TrackResult && it.track.id == id }
+        // A response that parses to nothing is the failure mode that hides: no exception, no empty
+        // response, just a shape the parser does not know. Reporting the renderers it *did* contain
+        // is what turned "related tracks contribute nothing" from a mystery into a one-line fix.
+        if (results.isEmpty()) {
+            HakaiLog.warn(
+                LogArea.SEARCH,
+                "related $id parsed 0 results from renderers=" +
+                    RendererParser.rendererHistogram(response).entries
+                        .sortedByDescending { it.value }
+                        .take(8)
+                        .joinToString(",") { "${it.key}=${it.value}" },
+            )
+        }
         return SearchPage(
-            results = RendererParser.parseResults(response)
-                .filterNot { it is SearchResult.TrackResult && it.track.id == id },
+            results = results,
             continuation = RendererParser.findContinuation(response),
         )
     }

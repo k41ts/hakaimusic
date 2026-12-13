@@ -38,6 +38,7 @@ import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ErrorState
 import com.hakai.music.presentation.components.LoadingState
 import com.hakai.music.presentation.components.ScreenHeader
+import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.theme.HakaiTheme
@@ -47,7 +48,7 @@ fun SearchResultsScreen(
     query: String,
     filter: SearchFilter,
     onBack: () -> Unit,
-    onPlay: (List<Track>, Int) -> Unit,
+    onPlayTrack: (Track) -> Unit,
     onPlaylistClick: (String) -> Unit,
     onChannelClick: (String) -> Unit,
     viewModel: SearchResultsViewModel = hiltViewModel(),
@@ -79,7 +80,7 @@ fun SearchResultsScreen(
             is UiState.Content -> ResultList(
                 content = current.value,
                 onLoadMore = viewModel::loadMore,
-                onPlay = onPlay,
+                onPlayTrack = onPlayTrack,
                 onPlaylistClick = onPlaylistClick,
                 onChannelClick = onChannelClick,
             )
@@ -91,7 +92,7 @@ fun SearchResultsScreen(
 private fun ResultList(
     content: SearchResultsContent,
     onLoadMore: () -> Unit,
-    onPlay: (List<Track>, Int) -> Unit,
+    onPlayTrack: (Track) -> Unit,
     onPlaylistClick: (String) -> Unit,
     onChannelClick: (String) -> Unit,
 ) {
@@ -111,40 +112,45 @@ private fun ResultList(
         snapshotFlow { shouldLoadMore }.collect { load -> if (load && content.hasMore) onLoadMore() }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
-        verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
-    ) {
-        itemsIndexed(content.results, key = { _, result -> result.id }) { _, result ->
-            when (result) {
-                is SearchResult.TrackResult -> TrackRow(
-                    track = result.track,
-                    onClick = { onPlay(tracks, tracks.indexOfFirst { it.id == result.track.id }) },
-                )
+    TrackActionsHost { onTrackMenu ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
+            verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
+        ) {
+            itemsIndexed(content.results, key = { _, result -> result.id }) { _, result ->
+                when (result) {
+                    is SearchResult.TrackResult -> TrackRow(
+                        track = result.track,
+                        // Deliberately not the whole result list: a search for one song lists
+                        // several uploads of it, and queueing them all replays the same track.
+                        onClick = { onPlayTrack(result.track) },
+                        onMenuClick = { onTrackMenu(result.track, null) },
+                    )
 
-                is SearchResult.PlaylistResult -> CompactRow(
-                    title = result.title,
-                    subtitle = listOfNotNull(
-                        result.author,
-                        result.trackCount?.let { "$it songs" },
-                    ).joinToString(" • "),
-                    thumbnailUrl = result.thumbnailUrl,
-                    onClick = { onPlaylistClick(result.id) },
-                )
+                    is SearchResult.PlaylistResult -> CompactRow(
+                        title = result.title,
+                        subtitle = listOfNotNull(
+                            result.author,
+                            result.trackCount?.let { "$it songs" },
+                        ).joinToString(" • "),
+                        thumbnailUrl = result.thumbnailUrl,
+                        onClick = { onPlaylistClick(result.id) },
+                    )
 
-                is SearchResult.ChannelResult -> CompactRow(
-                    title = result.name,
-                    subtitle = result.subscriberLabel.orEmpty(),
-                    thumbnailUrl = result.avatarUrl,
-                    onClick = { onChannelClick(result.id) },
-                )
+                    is SearchResult.ChannelResult -> CompactRow(
+                        title = result.name,
+                        subtitle = result.subscriberLabel.orEmpty(),
+                        thumbnailUrl = result.avatarUrl,
+                        onClick = { onChannelClick(result.id) },
+                    )
+                }
             }
-        }
 
-        if (content.loadingMore) {
-            item(key = "loading-more") { LoadingState() }
+            if (content.loadingMore) {
+                item(key = "loading-more") { LoadingState() }
+            }
         }
     }
 }

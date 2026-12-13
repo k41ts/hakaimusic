@@ -24,6 +24,7 @@ import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ErrorState
 import com.hakai.music.presentation.components.LoadingState
 import com.hakai.music.presentation.components.ScreenHeader
+import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.theme.HakaiTheme
@@ -62,13 +63,19 @@ fun ChannelScreen(
                 onRetry = viewModel::retry,
             )
 
-            is UiState.Content -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
-                verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
-            ) {
-                itemsIndexed(current.value.tracks, key = { _, track -> track.id }) { index, track ->
-                    TrackRow(track = track, onClick = { onPlay(current.value.tracks, index) })
+            is UiState.Content -> TrackActionsHost { onTrackMenu ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
+                    verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
+                ) {
+                    itemsIndexed(current.value.tracks, key = { _, track -> track.id }) { index, track ->
+                        TrackRow(
+                            track = track,
+                            onClick = { onPlay(current.value.tracks, index) },
+                            onMenuClick = { onTrackMenu(track, null) },
+                        )
+                    }
                 }
             }
         }

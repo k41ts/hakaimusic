@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +62,11 @@ import com.hakai.music.presentation.screens.queue.QueueScreen
 import com.hakai.music.presentation.screens.search.SearchResultsScreen
 import com.hakai.music.presentation.screens.search.SearchScreen
 import com.hakai.music.presentation.screens.settings.SettingsScreen
+import androidx.compose.runtime.CompositionLocalProvider
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.rememberMotionScale
+import com.hakai.music.presentation.theme.scaledDuration
+import com.hakai.music.presentation.theme.LocalChromeInset
 
 @Composable
 fun HakaiApp(
@@ -96,6 +101,12 @@ fun HakaiApp(
      */
     val showMiniPlayer = hasTrack && !isFullPlayerRoute
 
+    // Durations follow the device's own animation scale, so "Remove animations" in Android's
+    // accessibility settings takes the shell's movement with it. See rememberMotionScale.
+    val motionScale = rememberMotionScale()
+    val playerTransitionMs = scaledDuration(PLAYER_TRANSITION_MS, motionScale)
+    val chromeExitMs = scaledDuration(CHROME_EXIT_MS, motionScale)
+
     fun openNowPlaying() {
         navController.navigate(NowPlayingRoute)
     }
@@ -120,97 +131,101 @@ fun HakaiApp(
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(modifier = Modifier.fillMaxSize()) {
-            NavHost(
-                navController = navController,
-                startDestination = HomeRoute,
-                modifier = Modifier.fillMaxSize(),
+            CompositionLocalProvider(
+                LocalChromeInset provides chromeInset(showBottomBar, showMiniPlayer),
             ) {
-                composable<HomeRoute> {
-                    HomeScreen(
-                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                        onSeeAllClick = { navController.navigate(LibraryRoute) },
-                        onSearchClick = { navController.navigate(SearchRoute) },
-                    )
-                }
-
-                composable<SearchRoute> {
-                    SearchScreen(
-                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                        onSubmit = { query, filter -> navController.navigate(SearchResultsRoute(query, filter.name)) },
-                    )
-                }
-
-                composable<SearchResultsRoute> { entry ->
-                    val route = entry.toRoute<SearchResultsRoute>()
-                    SearchResultsScreen(
-                        query = route.query,
-                        filter = SearchFilter.entries.firstOrNull { it.name == route.filter }
-                            ?: SearchFilter.ALL,
-                        onBack = navController::popBackStack,
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                        onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
-                        onChannelClick = { id -> navController.navigate(ChannelRoute(id)) },
-                    )
-                }
-
-                composable<LibraryRoute> {
-                    LibraryScreen(
-                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                        onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = true)) },
-                    )
-                }
-
-                composable<DownloadsRoute> {
-                    DownloadsScreen(
-                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                    )
-                }
-
-                composable<SettingsRoute> {
-                    SettingsScreen(
-                        contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                    )
-                }
-
-                // The full player enters from below and leaves the same way, so going back reads as
-                // the player being put down rather than as one screen swapped for another. The
-                // strip's own entrance is timed to meet it (see the chrome below).
-                composable<NowPlayingRoute>(
-                    enterTransition = { slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } },
-                    exitTransition = { slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } },
-                    popEnterTransition = { slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } },
-                    popExitTransition = { slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } },
+                NavHost(
+                    navController = navController,
+                    startDestination = HomeRoute,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    NowPlayingScreen(
-                        onBack = navController::popBackStack,
-                        onOpenQueue = { navController.navigate(QueueRoute) },
-                    )
-                }
+                    composable<HomeRoute> {
+                        HomeScreen(
+                            contentPadding = shellPadding(showBottomBar, showMiniPlayer),
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                            onSeeAllClick = { navController.navigate(LibraryRoute) },
+                            onSearchClick = { navController.navigate(SearchRoute) },
+                        )
+                    }
 
-                composable<QueueRoute> {
-                    QueueScreen(onBack = navController::popBackStack)
-                }
+                    composable<SearchRoute> {
+                        SearchScreen(
+                            contentPadding = shellPadding(showBottomBar, showMiniPlayer),
+                            onSubmit = { query, filter -> navController.navigate(SearchResultsRoute(query, filter.name)) },
+                        )
+                    }
 
-                composable<PlaylistRoute> { entry ->
-                    val route = entry.toRoute<PlaylistRoute>()
-                    PlaylistScreen(
-                        playlistId = route.playlistId,
-                        isLocal = route.isLocal,
-                        onBack = navController::popBackStack,
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                    )
-                }
+                    composable<SearchResultsRoute> { entry ->
+                        val route = entry.toRoute<SearchResultsRoute>()
+                        SearchResultsScreen(
+                            query = route.query,
+                            filter = SearchFilter.entries.firstOrNull { it.name == route.filter }
+                                ?: SearchFilter.ALL,
+                            onBack = navController::popBackStack,
+                            onPlayTrack = playbackViewModel::playWithRecommendations,
+                            onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
+                            onChannelClick = { id -> navController.navigate(ChannelRoute(id)) },
+                        )
+                    }
 
-                composable<ChannelRoute> { entry ->
-                    val route = entry.toRoute<ChannelRoute>()
-                    ChannelScreen(
-                        channelId = route.channelId,
-                        onBack = navController::popBackStack,
-                        onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
-                    )
+                    composable<LibraryRoute> {
+                        LibraryScreen(
+                            contentPadding = shellPadding(showBottomBar, showMiniPlayer),
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                            onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = true)) },
+                        )
+                    }
+
+                    composable<DownloadsRoute> {
+                        DownloadsScreen(
+                            contentPadding = shellPadding(showBottomBar, showMiniPlayer),
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                        )
+                    }
+
+                    composable<SettingsRoute> {
+                        SettingsScreen(
+                            contentPadding = shellPadding(showBottomBar, showMiniPlayer),
+                        )
+                    }
+
+                    // The full player enters from below and leaves the same way, so going back reads as
+                    // the player being put down rather than as one screen swapped for another. The
+                    // strip's own entrance is timed to meet it (see the chrome below).
+                    composable<NowPlayingRoute>(
+                        enterTransition = { slideInVertically(tween(playerTransitionMs)) { it } },
+                        exitTransition = { slideOutVertically(tween(playerTransitionMs)) { it } },
+                        popEnterTransition = { slideInVertically(tween(playerTransitionMs)) { it } },
+                        popExitTransition = { slideOutVertically(tween(playerTransitionMs)) { it } },
+                    ) {
+                        NowPlayingScreen(
+                            onBack = navController::popBackStack,
+                            onOpenQueue = { navController.navigate(QueueRoute) },
+                        )
+                    }
+
+                    composable<QueueRoute> {
+                        QueueScreen(onBack = navController::popBackStack)
+                    }
+
+                    composable<PlaylistRoute> { entry ->
+                        val route = entry.toRoute<PlaylistRoute>()
+                        PlaylistScreen(
+                            playlistId = route.playlistId,
+                            isLocal = route.isLocal,
+                            onBack = navController::popBackStack,
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                        )
+                    }
+
+                    composable<ChannelRoute> { entry ->
+                        val route = entry.toRoute<ChannelRoute>()
+                        ChannelScreen(
+                            channelId = route.channelId,
+                            onBack = navController::popBackStack,
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                        )
+                    }
                 }
             }
 
@@ -222,10 +237,10 @@ fun HakaiApp(
                 visible = showBottomBar || showMiniPlayer,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(
-                    tween(PLAYER_TRANSITION_MS, delayMillis = PLAYER_TRANSITION_MS),
-                ) { it } + fadeIn(tween(PLAYER_TRANSITION_MS, delayMillis = PLAYER_TRANSITION_MS)),
+                    tween(playerTransitionMs, delayMillis = playerTransitionMs),
+                ) { it } + fadeIn(tween(playerTransitionMs, delayMillis = playerTransitionMs)),
                 // Leaving is not delayed: the opening player slides up over the top of it anyway.
-                exit = fadeOut(tween(CHROME_EXIT_MS)),
+                exit = fadeOut(tween(chromeExitMs)),
             ) {
                 Column(
                     modifier = Modifier
@@ -240,8 +255,8 @@ fun HakaiApp(
                     // takes it away while the bar stays put.
                     AnimatedVisibility(
                         visible = showMiniPlayer,
-                        enter = slideInVertically(tween(PLAYER_TRANSITION_MS)) { it } + fadeIn(),
-                        exit = slideOutVertically(tween(PLAYER_TRANSITION_MS)) { it } + fadeOut(),
+                        enter = slideInVertically(tween(playerTransitionMs)) { it } + fadeIn(),
+                        exit = slideOutVertically(tween(playerTransitionMs)) { it } + fadeOut(),
                     ) {
                         MiniPlayerHost(
                             viewModel = playbackViewModel,
@@ -297,19 +312,32 @@ private fun MiniPlayerHost(viewModel: PlaybackViewModel, onExpand: () -> Unit) {
 @Composable
 private fun shellPadding(showBottomBar: Boolean, showMiniPlayer: Boolean): PaddingValues {
     val spacing = HakaiTheme.spacing
+    val bottom = chromeInset(showBottomBar, showMiniPlayer)
     // Memoised so the screens keep receiving the same instance. A fresh PaddingValues on every
     // recomposition is a changed parameter, which is enough to recompose an entire list.
-    return remember(spacing, showBottomBar, showMiniPlayer) {
+    return remember(spacing, bottom) {
+        PaddingValues(
+            start = spacing.screenPadding,
+            end = spacing.screenPadding,
+            top = spacing.lg,
+            bottom = bottom,
+        )
+    }
+}
+
+/**
+ * How tall the floating chrome currently is.
+ *
+ * Published through [LocalChromeInset] as well as folded into [shellPadding], because a screen's
+ * own overlays — the recommendation confirmation strip, for one — sit outside its scrolling content
+ * and would otherwise be drawn underneath the navigation pill.
+ */
+@Composable
+private fun chromeInset(showBottomBar: Boolean, showMiniPlayer: Boolean): Dp {
+    val spacing = HakaiTheme.spacing
     val bar = if (showBottomBar) spacing.xxl * 2 + spacing.md else 0.dp
     val strip = if (showMiniPlayer) spacing.xxl * 2 else 0.dp
-    val bottom = (bar + strip).takeIf { it > 0.dp } ?: spacing.lg
-    PaddingValues(
-        start = spacing.screenPadding,
-        end = spacing.screenPadding,
-        top = spacing.lg,
-        bottom = bottom,
-    )
-    }
+    return (bar + strip).takeIf { it > 0.dp } ?: spacing.lg
 }
 
 /** One duration for the whole minimize, so the two halves of it stay in step. */

@@ -1,6 +1,7 @@
 package com.hakai.music.data.repository
 
 import com.hakai.music.core.util.Clock
+import com.hakai.music.data.local.dao.DeletionDao
 import com.hakai.music.data.local.dao.FavoriteDao
 import com.hakai.music.data.local.dao.HistoryDao
 import com.hakai.music.data.local.dao.ListeningEventDao
@@ -10,6 +11,7 @@ import com.hakai.music.data.local.dao.QueueDao
 import com.hakai.music.data.local.dao.SearchHistoryDao
 import com.hakai.music.data.local.dao.SettingDao
 import com.hakai.music.data.local.dao.TrackDao
+import com.hakai.music.data.local.entity.DeletionEntity
 import com.hakai.music.data.local.entity.FavoriteEntity
 import com.hakai.music.data.local.entity.HistoryEntity
 import com.hakai.music.data.local.entity.ListeningEventEntity
@@ -23,6 +25,7 @@ import com.hakai.music.data.mapper.toTrack
 import com.hakai.music.di.IoDispatcher
 import com.hakai.music.domain.model.HistoryEntry
 import com.hakai.music.domain.model.ListeningEvent
+import com.hakai.music.domain.model.ListeningRecord
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueItem
 import com.hakai.music.domain.model.QueueSnapshot
@@ -51,6 +54,7 @@ class RoomLibraryRepository @Inject constructor(
     private val listeningEventDao: ListeningEventDao,
     private val playlistDao: PlaylistDao,
     private val queueDao: QueueDao,
+    private val deletionDao: DeletionDao,
     private val searchHistoryDao: SearchHistoryDao,
     private val settingDao: SettingDao,
     private val clock: Clock,
@@ -93,14 +97,35 @@ class RoomLibraryRepository @Inject constructor(
     override suspend fun recordListeningEvent(event: ListeningEvent) = withContext(ioDispatcher) {
         listeningEventDao.insert(
             ListeningEventEntity(
+                // Generated here, once, and never regenerated: this id is what the cloud files the
+                // event under, so re-uploading it must land on the same document.
+                eventId = UUID.randomUUID().toString(),
                 trackId = event.trackId,
                 startedAt = event.startedAtMillis,
                 playDurationMs = event.playDurationMs,
                 completed = event.completed,
+                syncedAt = null,
             ),
         )
         listeningEventDao.deleteBefore(clock.nowMillis() - EVENT_RETENTION_MS)
     }
+
+    override fun observeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>> =
+        listeningEventDao.observeSince(sinceMillis)
+            .map { rows ->
+                rows.map { row ->
+                    ListeningRecord(
+                        event = ListeningEvent(
+                            trackId = row.trackId,
+                            startedAtMillis = row.startedAt,
+                            playDurationMs = row.playDurationMs,
+                            completed = row.completed,
+                        ),
+                        track = row.toTrack(),
+                    )
+                }
+            }
+            .flowOn(ioDispatcher)
 
     override fun observeTopDaily(limit: Int): Flow<List<Track>> =
         listeningEventDao.observeSince(clock.nowMillis() - TopDailyRanker.WINDOW_MS)
@@ -138,6 +163,11 @@ class RoomLibraryRepository @Inject constructor(
             .map { rows -> rows.map { it.toDomain() } }
             .flowOn(ioDispatcher)
 
+    override fun observeAllPlaylistTracks(): Flow<List<Track>> =
+        playlistDao.observeAllPlaylistTracks()
+            .map { rows -> rows.map { it.toDomain() } }
+            .flowOn(ioDispatcher)
+
     override fun observePlaylist(playlistId: String): Flow<Playlist?> =
         combine(
             playlistDao.observePlaylist(playlistId),
@@ -159,8 +189,20 @@ class RoomLibraryRepository @Inject constructor(
         playlistDao.rename(playlistId, title, clock.nowMillis())
     }
 
+    /**
+     * A deletion has to be remembered, not just performed. Without a tombstone the next cloud pull
+     * would find the playlist still there and hand it straight back.
+     */
     override suspend fun deletePlaylist(playlistId: String) = withContext(ioDispatcher) {
         playlistDao.delete(playlistId)
+        deletionDao.upsert(
+            DeletionEntity(
+                entityId = playlistId,
+                entityType = PLAYLIST_DELETION_TYPE,
+                deletedAt = clock.nowMillis(),
+                syncedAt = null,
+            ),
+        )
     }
 
     override suspend fun addToPlaylist(playlistId: String, tracks: List<Track>) =
@@ -215,11 +257,19 @@ class RoomLibraryRepository @Inject constructor(
         )
     }
 
+    /**
+     * Adding a track already in the playlist is a no-op, not a second row. The database enforces
+     * the same rule with a unique index; filtering here is what turns "already there" into silence
+     * instead of a constraint failure.
+     */
     private suspend fun addTracksInternal(playlistId: String, tracks: List<Track>, now: Long) {
-        trackDao.upsertAll(tracks.map { it.toEntity() })
+        val existing = playlistDao.crossRefs(playlistId).map { it.trackId }.toSet()
+        val fresh = tracks.distinctBy { it.id }.filterNot { it.id in existing }
+        if (fresh.isEmpty()) return
+        trackDao.upsertAll(fresh.map { it.toEntity() })
         val start = playlistDao.countTracks(playlistId)
         playlistDao.insertCrossRefs(
-            tracks.mapIndexed { index, track ->
+            fresh.mapIndexed { index, track ->
                 PlaylistTrackEntity(playlistId = playlistId, trackId = track.id, position = start + index)
             },
         )
@@ -264,6 +314,10 @@ class RoomLibraryRepository @Inject constructor(
     )
 
     private companion object {
+        /** Matches `FirestoreUserDataSource.TYPE_PLAYLIST`; kept as a constant to avoid a data-layer
+         * dependency on the cloud source from the local one. */
+        const val PLAYLIST_DELETION_TYPE = "playlist"
+
         const val KEY_QUEUE_CURSOR = "queue_cursor"
         const val SEARCH_HISTORY_LIMIT = 200
 
