@@ -55,6 +55,7 @@ import com.hakai.music.domain.recommendation.ContentClassifier
 import com.hakai.music.presentation.UiState
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.components.Artwork
+import com.hakai.music.presentation.components.CoverWash
 import com.hakai.music.presentation.components.rememberTrackNames
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ErrorState
@@ -182,15 +183,7 @@ private fun Billboard(
     Box(modifier = Modifier.fillMaxWidth()) {
         if (track?.thumbnailUrl != null) {
             // The cover, blurred across the whole billboard and sinking to black: the light of Home.
-            AsyncImage(
-                model = squareCover(track.thumbnailUrl, large = false).url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.7f,
-                modifier = Modifier
-                    .matchParentSize()
-                    .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(60.dp) else Modifier),
-            )
+            CoverWash(track.thumbnailUrl, alpha = 0.7f, modifier = Modifier.matchParentSize())
             Box(
                 Modifier
                     .matchParentSize()

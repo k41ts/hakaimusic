@@ -1,5 +1,6 @@
 package com.hakai.music.presentation.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,6 +81,8 @@ fun Artwork(
         contentAlignment = Alignment.Center,
     ) {
         if (url.isNullOrBlank()) {
+            // A tile behind the initials, so an empty playlist reads as a cover and not loose text.
+            Box(Modifier.matchParentSize().background(HakaiTheme.colors.elevatedSurface))
             Text(
                 text = fallbackText.take(2).uppercase(),
                 style = MaterialTheme.typography.labelMedium,

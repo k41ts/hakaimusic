@@ -44,16 +44,7 @@ import com.hakai.music.presentation.theme.HakaiTheme
 fun StageGlow(imageUrl: String?, modifier: Modifier = Modifier) {
     if (imageUrl == null) return
     Box(modifier = modifier.fillMaxWidth().height(GLOW_HEIGHT)) {
-        AsyncImage(
-            model = squareCover(imageUrl, large = false).url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alpha = 0.55f,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(GLOW_HEIGHT)
-                .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(70.dp) else Modifier),
-        )
+        CoverWash(imageUrl, alpha = 0.55f, modifier = Modifier.fillMaxWidth().height(GLOW_HEIGHT))
         Box(
             Modifier
                 .fillMaxWidth()

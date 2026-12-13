@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Check
@@ -65,6 +66,9 @@ fun TrackActionsHost(
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val rejection by viewModel.lastRejection.collectAsStateWithLifecycle()
+    val pickingFor by viewModel.pickingPlaylistFor.collectAsStateWithLifecycle()
+    val playlists by viewModel.localPlaylists.collectAsStateWithLifecycle()
+    val notice by viewModel.notice.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -79,14 +83,15 @@ fun TrackActionsHost(
                 .padding(bottom = HakaiTheme.chromeInset),
         ) { data ->
             Snackbar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                // Stage's navigation colour is black; the snackbar needs to stand off the page.
+                containerColor = if (HakaiTheme.decor.stage) HakaiTheme.colors.control else MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                action = {
-                    TextButton(onClick = viewModel::undoRejection) {
-                        Text(
-                            text = stringResource(R.string.action_undo),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                // Only a rejection can be undone; a confirmation is just a line.
+                action = data.visuals.actionLabel?.let { label ->
+                    {
+                        TextButton(onClick = viewModel::undoRejection) {
+                            Text(text = label, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 },
             ) {
@@ -98,10 +103,26 @@ fun TrackActionsHost(
     // The strip is driven by the rejection, not raised at the call site: an action can be taken from
     // any list on the screen and the confirmation still belongs to this host.
     val removedMessage = stringResource(R.string.recommendation_removed)
+    val undoLabel = stringResource(R.string.action_undo)
     LaunchedEffect(rejection?.feedback?.id) {
         if (rejection == null) return@LaunchedEffect
-        snackbarHostState.showSnackbar(message = removedMessage, withDismissAction = false)
+        snackbarHostState.showSnackbar(message = removedMessage, actionLabel = undoLabel, withDismissAction = false)
         viewModel.dismissRejectionNotice()
+    }
+    LaunchedEffect(notice) {
+        val message = notice ?: return@LaunchedEffect
+        // Cleared after showing: clearing first changes this effect's key and cancels the snackbar.
+        snackbarHostState.showSnackbar(message = message, withDismissAction = false)
+        viewModel.noticeShown()
+    }
+
+    if (pickingFor != null) {
+        AddToPlaylistSheet(
+            playlists = playlists,
+            onDismiss = viewModel::closePlaylistPicker,
+            onSelect = viewModel::addToPlaylist,
+            onCreate = viewModel::addToNewPlaylist,
+        )
     }
 
     val selection = selected
@@ -119,6 +140,7 @@ fun TrackActionsHost(
                 canRejectRecommendation = selection.section != null,
                 onPlayNext = viewModel::playNext,
                 onAddToQueue = viewModel::addToQueue,
+                onAddToPlaylist = viewModel::pickPlaylist,
                 onToggleFavorite = viewModel::toggleFavorite,
                 onDownload = viewModel::download,
                 onNotInterested = viewModel::notInterested,
@@ -134,6 +156,7 @@ private fun TrackActionSheetContent(
     canRejectRecommendation: Boolean,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDownload: () -> Unit,
     onNotInterested: () -> Unit,
@@ -143,6 +166,7 @@ private fun TrackActionSheetContent(
     val resolved = state?.takeIf { it.track.id == track.id }
     val isFavorite = resolved?.isFavorite == true
     val download = resolved?.download ?: DownloadAction.DOWNLOAD
+    val names = rememberTrackNames(track)
 
     Column(
         modifier = Modifier
@@ -165,14 +189,14 @@ private fun TrackActionSheetContent(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = names.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = track.artist.orEmpty(),
+                    text = names.artist,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -190,6 +214,11 @@ private fun TrackActionSheetContent(
             icon = Icons.AutoMirrored.Filled.QueueMusic,
             label = stringResource(R.string.action_add_to_queue),
             onClick = onAddToQueue,
+        )
+        SheetAction(
+            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+            label = stringResource(R.string.playlist_add_title),
+            onClick = onAddToPlaylist,
         )
         SheetAction(
             icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,

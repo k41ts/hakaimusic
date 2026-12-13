@@ -1,5 +1,17 @@
 package com.hakai.music.presentation.screens.library
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,6 +54,7 @@ fun LibraryScreen(
 ) {
     val content by viewModel.content.collectAsStateWithLifecycle()
     val tab by viewModel.tab.collectAsStateWithLifecycle()
+    var naming by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Text(
@@ -79,13 +92,23 @@ fun LibraryScreen(
                         }
                     }
 
-                    LibraryTab.PLAYLISTS -> if (content.playlists.isEmpty()) {
-                        item { EmptyState(stringResource(R.string.state_nothing_here)) }
-                    } else {
+                    LibraryTab.PLAYLISTS -> {
+                        // Spotify's first row: making a playlist is always one tap away.
+                        item(key = "create") { CreatePlaylistRow(onClick = { naming = "" }) }
+                        if (content.playlists.isEmpty()) {
+                            item(key = "hint") {
+                                Text(
+                                    text = "Make a playlist here, then add songs from any song's ⋯ menu.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = HakaiTheme.spacing.md),
+                                )
+                            }
+                        }
                         items(content.playlists, key = { it.id }) { playlist ->
                             PlaylistRow(
                                 title = playlist.title,
-                                subtitle = "${playlist.trackCount} songs",
+                                subtitle = "${playlist.trackCount} ${if (playlist.trackCount == 1) "song" else "songs"}",
                                 thumbnailUrl = playlist.thumbnailUrl,
                                 onClick = { onPlaylistClick(playlist.id) },
                             )
@@ -108,6 +131,60 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    naming?.let { title ->
+        AlertDialog(
+            onDismissRequest = { naming = null },
+            title = { Text(stringResource(R.string.playlist_new)) },
+            text = {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { naming = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.playlist_name_hint)) },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.createPlaylist(title)
+                        naming = null
+                    },
+                    enabled = title.isNotBlank(),
+                ) { Text(stringResource(R.string.action_create)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { naming = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CreatePlaylistRow(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = HakaiTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.md),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(HakaiTheme.colors.elevatedSurface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+        }
+        Text(
+            text = stringResource(R.string.playlist_new),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

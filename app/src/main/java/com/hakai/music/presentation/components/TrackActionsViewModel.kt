@@ -1,5 +1,6 @@
 package com.hakai.music.presentation.components
 
+import com.hakai.music.domain.model.Playlist
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hakai.music.core.util.Clock
@@ -107,6 +108,21 @@ class TrackActionsViewModel @Inject constructor(
             initialValue = null,
         )
 
+    /** This device's playlists, for the add-to-playlist picker. */
+    val localPlaylists: StateFlow<List<Playlist>> = libraryRepository.observePlaylists()
+        .map { playlists -> playlists.filter { it.isLocal } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _pickingPlaylistFor = MutableStateFlow<Track?>(null)
+
+    /** The track whose playlist picker is open, or null. */
+    val pickingPlaylistFor: StateFlow<Track?> = _pickingPlaylistFor.asStateFlow()
+
+    private val _notice = MutableStateFlow<String?>(null)
+
+    /** A one-line confirmation such as "Added to Road trip", shown once and cleared. */
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
     fun select(track: Track, section: RecommendationSection? = null) {
         _selected.value = TrackSelection(track, section)
     }
@@ -155,6 +171,36 @@ class TrackActionsViewModel @Inject constructor(
             val feedback = feedbackRepository.markNotInterested(selection.track, section)
             _lastRejection.value = UndoableRejection(feedback, selection.track.title)
         }
+    }
+
+    /** Swaps the action sheet for the playlist picker, keeping the track it was opened for. */
+    fun pickPlaylist() = act { track -> _pickingPlaylistFor.value = track }
+
+    fun closePlaylistPicker() {
+        _pickingPlaylistFor.value = null
+    }
+
+    fun addToPlaylist(playlistId: String) {
+        val track = _pickingPlaylistFor.value ?: return
+        val title = localPlaylists.value.firstOrNull { it.id == playlistId }?.title
+        closePlaylistPicker()
+        viewModelScope.launch {
+            libraryRepository.addToPlaylist(playlistId, listOf(track.stamped()))
+            _notice.value = title?.let { "Added to $it" } ?: "Added to playlist"
+        }
+    }
+
+    fun addToNewPlaylist(title: String) {
+        val track = _pickingPlaylistFor.value ?: return
+        closePlaylistPicker()
+        viewModelScope.launch {
+            libraryRepository.createPlaylist(title.trim(), listOf(track.stamped()))
+            _notice.value = "Added to ${title.trim()}"
+        }
+    }
+
+    fun noticeShown() {
+        _notice.value = null
     }
 
     fun undoRejection() {

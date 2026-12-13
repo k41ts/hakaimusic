@@ -1,5 +1,6 @@
 package com.hakai.music.presentation.screens.library
 
+import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hakai.music.domain.model.HistoryEntry
@@ -29,7 +30,7 @@ data class LibraryContent(
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
-    libraryRepository: LibraryRepository,
+    private val libraryRepository: LibraryRepository,
 ) : ViewModel() {
 
     private val _tab = MutableStateFlow(LibraryTab.PLAYLISTS)
@@ -49,6 +50,12 @@ class LibraryViewModel @Inject constructor(
 
     fun selectTab(tab: LibraryTab) {
         _tab.value = tab
+    }
+
+    /** An empty playlist; songs go in from any song's ⋯ menu or from Now playing. */
+    fun createPlaylist(title: String) {
+        val name = title.trim().ifEmpty { return }
+        viewModelScope.launch { libraryRepository.createPlaylist(name) }
     }
 
     private companion object {

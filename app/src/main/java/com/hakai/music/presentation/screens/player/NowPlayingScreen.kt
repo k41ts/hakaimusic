@@ -1,5 +1,7 @@
 package com.hakai.music.presentation.screens.player
 
+import com.hakai.music.presentation.components.CoverWash
+import androidx.compose.runtime.key
 import androidx.compose.foundation.background
 import android.os.Build
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -93,6 +95,7 @@ import com.hakai.music.domain.model.PlaybackState
 import com.hakai.music.domain.model.RepeatMode
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.presentation.PlaybackViewModel
+import com.hakai.music.presentation.components.AddToPlaylistSheet
 import com.hakai.music.presentation.components.Artwork
 import com.hakai.music.presentation.components.rememberTrackNames
 import com.hakai.music.presentation.components.EmptyState
@@ -106,23 +109,19 @@ fun NowPlayingScreen(
     onOpenQueue: () -> Unit,
     viewModel: PlaybackViewModel = hiltViewModel(),
 ) {
+    // Stage reads the position only in the few composables that show it (see StageNowPlaying), so
+    // it branches before this screen subscribes to the twice-a-second playback state.
+    if (HakaiTheme.decor.stage) {
+        StageNowPlaying(viewModel = viewModel, onBack = onBack, onOpenQueue = onOpenQueue)
+        return
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentTrackFavorite.collectAsStateWithLifecycle()
     val download by viewModel.currentTrackDownload.collectAsStateWithLifecycle()
     val playlists by viewModel.localPlaylists.collectAsStateWithLifecycle()
     var playlistSheetOpen by remember { mutableStateOf(false) }
 
-    if (HakaiTheme.decor.stage) {
-        StageNowPlaying(
-            state = state,
-            isFavorite = isFavorite,
-            download = download,
-            viewModel = viewModel,
-            onBack = onBack,
-            onOpenQueue = onOpenQueue,
-            onAddToPlaylist = { playlistSheetOpen = true },
-        )
-    } else Column(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -341,6 +340,7 @@ private fun SecondaryActions(
     onRetryDownload: () -> Unit,
     onDiscardDownload: () -> Unit,
     onOpenQueue: () -> Unit,
+    labelled: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -350,7 +350,7 @@ private fun SecondaryActions(
         LabelledIconButton(
             icon = Icons.Outlined.PlaylistAdd,
             contentDescription = stringResource(R.string.cd_add_to_playlist),
-            label = null,
+            label = if (labelled) "Add to playlist" else null,
             onClick = onAddToPlaylist,
         )
 
@@ -364,7 +364,7 @@ private fun SecondaryActions(
         LabelledIconButton(
             icon = Icons.AutoMirrored.Filled.QueueMusic,
             contentDescription = stringResource(R.string.cd_queue),
-            label = null,
+            label = if (labelled) "Queue" else null,
             onClick = onOpenQueue,
         )
     }
@@ -381,7 +381,7 @@ private fun DownloadAction(
         null, DownloadStatus.CANCELLED -> LabelledIconButton(
             icon = Icons.Outlined.Download,
             contentDescription = stringResource(R.string.cd_download),
-            label = null,
+            label = if (HakaiTheme.decor.stage) "Download" else null,
             onClick = onDownload,
         )
 
@@ -480,120 +480,6 @@ private fun ToggleIconButton(
  * The sheet doubles as the create-playlist entry point: a listener who wants to file a track has,
  * far more often than not, no playlist to file it into yet.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddToPlaylistSheet(
-    playlists: List<Playlist>,
-    onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
-    onCreate: (String) -> Unit,
-) {
-    var newTitle by remember { mutableStateOf<String?>(null) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(
-                    start = HakaiTheme.spacing.screenPadding,
-                    end = HakaiTheme.spacing.screenPadding,
-                    bottom = HakaiTheme.spacing.lg,
-                ),
-            verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.sm),
-        ) {
-            Text(
-                text = stringResource(R.string.playlist_add_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            SheetRow(
-                icon = Icons.Outlined.PlaylistAdd,
-                title = stringResource(R.string.playlist_new),
-                onClick = { newTitle = "" },
-            )
-
-            if (playlists.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.playlist_none_yet),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                playlists.forEach { playlist ->
-                    SheetRow(
-                        icon = Icons.AutoMirrored.Filled.QueueMusic,
-                        title = playlist.title,
-                        onClick = { onSelect(playlist.id) },
-                    )
-                }
-            }
-        }
-    }
-
-    val pendingTitle = newTitle
-    if (pendingTitle != null) {
-        AlertDialog(
-            onDismissRequest = { newTitle = null },
-            title = { Text(stringResource(R.string.playlist_new)) },
-            text = {
-                OutlinedTextField(
-                    value = pendingTitle,
-                    onValueChange = { newTitle = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.playlist_name_hint)) },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onCreate(pendingTitle)
-                        newTitle = null
-                    },
-                    enabled = pendingTitle.isNotBlank(),
-                ) {
-                    Text(stringResource(R.string.action_create))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { newTitle = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun SheetRow(icon: ImageVector, title: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .padding(HakaiTheme.spacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.md),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
 private const val ARTWORK_WIDTH_FRACTION = 0.72f
 private val PLAY_BUTTON_SIZE = 72.dp
 private val BUFFER_RING_INSET = 10.dp
@@ -608,29 +494,24 @@ private val ACTION_LABEL_WIDTH = 88.dp
  */
 @Composable
 private fun StageNowPlaying(
-    state: PlaybackState,
-    isFavorite: Boolean,
-    download: Download?,
     viewModel: PlaybackViewModel,
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
-    onAddToPlaylist: () -> Unit,
 ) {
-    val track = state.track
-    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    // Only things that change with the song are read here. The position, which changes twice a
+    // second, is read by StageProgress and StageTransport alone, so the cover, the wash behind it
+    // and the lists below are not redrawn on every tick.
+    val track by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val isFavorite by viewModel.isCurrentTrackFavorite.collectAsStateWithLifecycle()
+    val download by viewModel.currentTrackDownload.collectAsStateWithLifecycle()
+    val playlists by viewModel.localPlaylists.collectAsStateWithLifecycle()
+    var playlistSheetOpen by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(StageTab.UP_NEXT) }
+    val current = track
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        if (track?.thumbnailUrl != null) {
-            AsyncImage(
-                model = squareCover(track.thumbnailUrl, large = false).url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.6f,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(80.dp) else Modifier),
-            )
+        if (current?.thumbnailUrl != null) {
+            CoverWash(current.thumbnailUrl, alpha = 0.6f, modifier = Modifier.fillMaxSize())
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.25f), 0.6f to Color.Black.copy(alpha = 0.7f), 1f to Color.Black),
@@ -657,7 +538,7 @@ private fun StageNowPlaying(
                     style = MaterialTheme.typography.labelLarge,
                     color = HakaiTheme.colors.textSecondary,
                 )
-                IconButton(onClick = viewModel::toggleFavorite, enabled = track != null) {
+                IconButton(onClick = viewModel::toggleFavorite, enabled = current != null) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = stringResource(if (isFavorite) R.string.cd_unfavorite else R.string.cd_favorite),
@@ -666,15 +547,15 @@ private fun StageNowPlaying(
                 }
             }
 
-            if (track == null) {
+            if (current == null) {
                 EmptyState(stringResource(R.string.state_nothing_here))
                 return@Column
             }
 
             Spacer(Modifier.height(16.dp))
             Artwork(
-                url = track.thumbnailUrl,
-                fallbackText = track.title,
+                url = current.thumbnailUrl,
+                fallbackText = current.title,
                 shape = MaterialTheme.shapes.medium,
                 large = true,
                 contentDescription = stringResource(R.string.cd_artwork),
@@ -684,7 +565,7 @@ private fun StageNowPlaying(
                     .shadow(30.dp, MaterialTheme.shapes.medium),
             )
             Spacer(Modifier.height(28.dp))
-            val names = rememberTrackNames(track)
+            val names = rememberTrackNames(current)
             Text(
                 text = names.title,
                 style = MaterialTheme.typography.headlineMedium,
@@ -700,37 +581,21 @@ private fun StageNowPlaying(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(20.dp))
-            StageSeekBar(
-                positionMs = state.positionMs,
-                durationMs = state.durationMs,
-                onSeek = viewModel::seekTo,
-                contentDescription = stringResource(R.string.cd_seek_bar),
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(state.positionMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
-                Text(formatDuration(state.durationMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
-            }
+            StageProgress(viewModel)
             Spacer(Modifier.height(12.dp))
-            TransportControls(
-                state = state,
-                onShuffle = viewModel::toggleShuffle,
-                onPrevious = viewModel::previous,
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onNext = viewModel::next,
-                onRepeat = viewModel::cycleRepeatMode,
-            )
+            StageTransport(viewModel)
             Spacer(Modifier.height(12.dp))
             SecondaryActions(
                 download = download,
-                onAddToPlaylist = onAddToPlaylist,
+                onAddToPlaylist = { playlistSheetOpen = true },
                 onDownload = viewModel::downloadCurrentTrack,
                 onRetryDownload = viewModel::retryCurrentTrackDownload,
                 onDiscardDownload = viewModel::discardCurrentTrackDownload,
                 onOpenQueue = onOpenQueue,
+                labelled = true,
             )
             Spacer(Modifier.height(24.dp))
 
-            val upcoming = queue.items.drop(queue.currentIndex + 1)
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 StageTab.entries.forEach { entry ->
                     val selected = entry == tab
@@ -740,7 +605,7 @@ private fun StageNowPlaying(
                             .padding(vertical = 8.dp),
                     ) {
                         Text(
-                            text = if (entry == StageTab.UP_NEXT && upcoming.isNotEmpty()) "${entry.label}  ${upcoming.size}" else entry.label,
+                            text = entry.label,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) Color.White else HakaiTheme.colors.textSecondary,
@@ -759,38 +624,91 @@ private fun StageNowPlaying(
             Spacer(Modifier.height(8.dp))
 
             when (tab) {
-                StageTab.UP_NEXT -> if (upcoming.isEmpty()) {
-                    Text(
-                        "Similar songs will be added when this one ends.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = HakaiTheme.colors.textSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                } else {
-                    upcoming.take(UP_NEXT_SHOWN).forEachIndexed { offset, item ->
-                        TrackRow(
-                            track = item.track,
-                            onClick = { viewModel.skipToQueueIndex(queue.currentIndex + 1 + offset) },
-                            trailing = {
-                                IconButton(onClick = { viewModel.removeFromQueue(queue.currentIndex + 1 + offset) }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove from queue", tint = HakaiTheme.colors.textSecondary, modifier = Modifier.size(18.dp))
-                                }
-                            },
-                        )
-                    }
-                    if (upcoming.size > UP_NEXT_SHOWN) {
-                        Text(
-                            "See the whole queue",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = HakaiTheme.colors.textSecondary,
-                            modifier = Modifier.clickable(onClick = onOpenQueue).padding(vertical = 12.dp),
-                        )
-                    }
-                }
+                StageTab.UP_NEXT -> StageUpNext(viewModel, onOpenQueue)
                 StageTab.LYRICS -> LyricsSection()
             }
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (playlistSheetOpen) {
+        AddToPlaylistSheet(
+            playlists = playlists,
+            onDismiss = { playlistSheetOpen = false },
+            onSelect = { playlistId ->
+                viewModel.addCurrentTrackToPlaylist(playlistId)
+                playlistSheetOpen = false
+            },
+            onCreate = { title ->
+                viewModel.addCurrentTrackToNewPlaylist(title)
+                playlistSheetOpen = false
+            },
+        )
+    }
+}
+
+/** The seek line and the two times: the part of the screen that moves with the song. */
+@Composable
+private fun StageProgress(viewModel: PlaybackViewModel) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    StageSeekBar(
+        positionMs = state.positionMs,
+        durationMs = state.durationMs,
+        onSeek = viewModel::seekTo,
+        contentDescription = stringResource(R.string.cd_seek_bar),
+    )
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(formatDuration(state.positionMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
+        Text(formatDuration(state.durationMs), style = MaterialTheme.typography.labelMedium, color = HakaiTheme.colors.textSecondary)
+    }
+}
+
+@Composable
+private fun StageTransport(viewModel: PlaybackViewModel) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    TransportControls(
+        state = state,
+        onShuffle = viewModel::toggleShuffle,
+        onPrevious = viewModel::previous,
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onNext = viewModel::next,
+        onRepeat = viewModel::cycleRepeatMode,
+    )
+}
+
+@Composable
+private fun StageUpNext(viewModel: PlaybackViewModel, onOpenQueue: () -> Unit) {
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val upcoming = queue.items.drop(queue.currentIndex + 1)
+    if (upcoming.isEmpty()) {
+        Text(
+            "Similar songs will be added when this one ends.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = HakaiTheme.colors.textSecondary,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+        return
+    }
+    upcoming.take(UP_NEXT_SHOWN).forEachIndexed { offset, item ->
+        key(item.uid) {
+            TrackRow(
+                track = item.track,
+                onClick = { viewModel.skipToQueueIndex(queue.currentIndex + 1 + offset) },
+                trailing = {
+                    IconButton(onClick = { viewModel.removeFromQueue(queue.currentIndex + 1 + offset) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove from queue", tint = HakaiTheme.colors.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                },
+            )
+        }
+    }
+    if (upcoming.size > UP_NEXT_SHOWN) {
+        Text(
+            "See all ${upcoming.size} in the queue",
+            style = MaterialTheme.typography.labelLarge,
+            color = HakaiTheme.colors.textSecondary,
+            modifier = Modifier.clickable(onClick = onOpenQueue).padding(vertical = 12.dp),
+        )
     }
 }
 
