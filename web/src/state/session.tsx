@@ -105,16 +105,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn: async () => {
         if (!auth) return
         const provider = new GoogleAuthProvider()
+        const report = (error: unknown) => {
+          const code = (error as { code?: string }).code
+          console.error('sign-in', error)
+          toast(
+            code === 'auth/unauthorized-domain'
+              ? `Sign-in isn't allowed on ${window.location.hostname} yet — add it under Firebase → Authentication → Authorized domains`
+              : 'Sign-in failed',
+          )
+        }
         try {
           await signInWithPopup(auth, provider)
         } catch (error) {
           const code = (error as { code?: string }).code
           // Popups are blocked in some mobile browsers and in-app webviews; redirect works there.
           if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-            await signInWithRedirect(auth, provider)
+            await signInWithRedirect(auth, provider).catch(report)
           } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-            console.error('sign-in', error)
-            toast('Sign-in failed')
+            report(error)
           }
         }
       },
