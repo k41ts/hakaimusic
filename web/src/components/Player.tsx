@@ -4,10 +4,62 @@ import { formatTime } from '../lib/format.ts'
 import { cover } from './Shelf.tsx'
 import { Cover } from './Cover.tsx'
 import { displayArtist, identify } from '../lib/identity.ts'
+import { activeLine, lyricsFor, type Lyrics } from '../lib/lyrics.ts'
+import type { Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
 import { useSession } from '../state/session.tsx'
 import { Icon } from './Icon.tsx'
 import { TrackMenu } from './TrackMenu.tsx'
+
+/** The current song's lyrics; synced sheets follow the song and a tap on a line seeks to it. */
+function LyricsPanel({ track }: { track: Track }) {
+  const player = usePlayer()
+  const [state, setState] = useState<{ id: string; lyrics: Lyrics | null } | null>(null)
+  const box = useRef<HTMLOListElement>(null)
+
+  useEffect(() => {
+    let live = true
+    lyricsFor(track).then((lyrics) => live && setState({ id: track.id, lyrics }))
+    return () => {
+      live = false
+    }
+  }, [track])
+
+  const lyrics = state?.id === track.id ? state.lyrics : undefined
+  const at = lyrics?.synced ? activeLine(lyrics.lines, player.position * 1000) : -1
+
+  useEffect(() => {
+    const line = box.current?.children[at] as HTMLElement | undefined
+    if (!line) return
+    // Scroll only the panel the lyrics sit in: scrollIntoView would move the page behind it too.
+    let scroller = line.parentElement
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+    if (!scroller) return
+    const view = scroller.getBoundingClientRect()
+    const rect = line.getBoundingClientRect()
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    scroller.scrollBy({ top: rect.top - view.top - view.height / 2 + rect.height / 2, behavior: calm ? 'auto' : 'smooth' })
+  }, [at])
+
+  if (lyrics === undefined) return <p className="np-empty">Looking for lyrics…</p>
+  if (lyrics === null) return <p className="np-empty">No lyrics found for this song.</p>
+  return (
+    <>
+      <ol className={`lyrics${lyrics.synced ? ' is-synced' : ''}`} ref={box}>
+        {lyrics.lines.map((line, i) => (
+          <li key={i} className={i === at ? 'is-now' : i < at ? 'is-past' : undefined}>
+            {lyrics.synced && line.startMs !== null ? (
+              <button onClick={() => player.seek(line.startMs! / 1000)}>{line.text}</button>
+            ) : (
+              line.text
+            )}
+          </li>
+        ))}
+      </ol>
+      <p className="lyrics-credit">Lyrics from LRCLIB{lyrics.synced ? '' : ', not timed to the song'}.</p>
+    </>
+  )
+}
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -185,7 +237,7 @@ export function PlayerBar() {
 export function NowPlaying() {
   const player = usePlayer()
   const session = useSession()
-  const [tab, setTab] = useState<'up-next' | 'about'>('up-next')
+  const { panel: tab, setPanel: setTab } = player
   const track = player.current
   const identity = track ? identify(track) : null
   const upcoming = player.queue.slice(player.index + 1)
@@ -262,12 +314,17 @@ export function NowPlaying() {
         <button role="tab" aria-selected={tab === 'up-next'} onClick={() => setTab('up-next')}>
           Up next{upcoming.length > 0 && <span className="tab-count num">{upcoming.length}</span>}
         </button>
+        <button role="tab" aria-selected={tab === 'lyrics'} onClick={() => setTab('lyrics')}>
+          Lyrics
+        </button>
         <button role="tab" aria-selected={tab === 'about'} onClick={() => setTab('about')}>
           Autoplay
         </button>
       </div>
 
-      {tab === 'up-next' ? (
+      {tab === 'lyrics' ? (
+        track ? <LyricsPanel track={track} /> : <p className="np-empty">Play a song to see its lyrics.</p>
+      ) : tab === 'up-next' ? (
         upcoming.length === 0 ? (
           <p className="np-empty">{player.autoplay ? 'Similar songs will be added when this one ends.' : 'Nothing queued.'}</p>
         ) : (

@@ -190,6 +190,13 @@ class FirestoreUserDataSource @Inject constructor(
         batch.commit().await()
     }
 
+    /**
+     * When the user last reset their recommendations (from the web app), or null if never.
+     * Everything learned before it, on any device, no longer counts.
+     */
+    suspend fun tasteResetAt(uid: String): Long? =
+        user(uid)?.get()?.await()?.getLong(TASTE_RESET_AT)
+
     suspend fun deletions(uid: String): List<CloudDeletion> {
         val snapshot = collection(uid, DELETIONS)?.get()?.await() ?: return emptyList()
         return snapshot.documents.mapNotNull { document ->
@@ -257,5 +264,6 @@ class FirestoreUserDataSource @Inject constructor(
         private const val EVENTS = "listeningEvents"
         private const val NOT_INTERESTED = "notInterested"
         private const val DELETIONS = "deletions"
+        private const val TASTE_RESET_AT = "tasteResetAt"
     }
 }

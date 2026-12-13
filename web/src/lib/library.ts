@@ -7,6 +7,7 @@
  *   users/{uid}/listeningEvents/{uuid}  trackId, startedAt, playDurationMs, completed, track
  *   users/{uid}/notInterested/{uuid}    trackId, artist, createdAt, section
  *   users/{uid}/deletions/{entityId}    entityType, deletedAt
+ *   users/{uid}                         tasteResetAt (history before it no longer counts)
  *
  * Android resolves playlist conflicts last-write-wins on `updatedAt` and honours tombstones, so
  * every playlist edit here bumps `updatedAt`, and a delete writes the tombstone and removes the
@@ -215,12 +216,13 @@ const BATCH_SIZE = 400
 
 /**
  * Forgets what the recommendations learned: the whole listening log and every "Not interested"
- * verdict. Feedback gets tombstones so the phone drops its copies on its next sync. Listening
- * events have no tombstone type on the phone, so its already-synced local log stays there; the
- * phone never pushes a synced event twice, so the cloud log stays empty.
+ * verdict. Feedback also gets tombstones, for phone builds older than the reset marker.
  */
 export async function resetTaste(uid: string): Promise<void> {
   const database = requireDb()
+  // Written first: even if a delete below fails, nothing older than this counts any more, and the
+  // phone drops its own older history on its next sync.
+  await setDoc(doc(database, 'users', uid), { tasteResetAt: Date.now() }, { merge: true })
   for (;;) {
     const page = await getDocs(query(col(uid, 'listeningEvents'), limit(BATCH_SIZE)))
     if (page.empty) break
@@ -238,4 +240,16 @@ export async function resetTaste(uid: string): Promise<void> {
     }
     await batch.commit()
   }
+}
+
+/** When the user last reset their recommendations, or 0. */
+export function watchTasteReset(uid: string, onChange: (resetAt: number) => void, onError: (e: Error) => void): Unsubscribe {
+  return onSnapshot(
+    doc(requireDb(), 'users', uid),
+    (snapshot) => {
+      const value = snapshot.data()?.tasteResetAt
+      onChange(typeof value === 'number' ? value : 0)
+    },
+    onError,
+  )
 }

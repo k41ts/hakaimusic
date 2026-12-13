@@ -1,0 +1,206 @@
+/**
+ * Lyrics from LRCLIB (https://lrclib.net): open, key-less, and it allows calls from the browser.
+ *
+ * The web twin of the phone's DefaultLyricsRepository + LyricsMatcher, with the same rules, so
+ * both apps show the same sheet for a song. A provider answers a text query with whatever is
+ * closest, which is often a cover, a remix or a different song with the same name; the matcher
+ * prefers showing nothing over showing the wrong lyrics.
+ */
+import { identify } from './identity.ts'
+import type { Track } from './types.ts'
+
+export interface LyricsLine {
+  /** Milliseconds from the start, or null for an unsynced sheet. */
+  startMs: number | null
+  text: string
+}
+
+export interface Lyrics {
+  synced: boolean
+  lines: LyricsLine[]
+}
+
+export interface LyricsQuery {
+  title: string
+  artist: string | null
+  durationMs: number | null
+}
+
+export interface LyricsCandidate {
+  title: string
+  artist: string | null
+  durationMs: number | null
+  plain: string | null
+  synced: string | null
+}
+
+const TIMESTAMP = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]/g
+const METADATA = /^\[[a-zA-Z#]+:.*]$/
+const OFFSET = /^\[offset:\s*([+-]?\d+)\s*]$/i
+
+/** Timed lines in order. A malformed timestamp costs that one line, never the sheet. */
+export function parseLrc(lrc: string): LyricsLine[] {
+  const rows = lrc.split(/\r?\n/).map((row) => row.trim())
+  const offsetRow = rows.map((row) => OFFSET.exec(row)).find(Boolean)
+  const offset = offsetRow ? Number(offsetRow[1]) : 0
+  const out: LyricsLine[] = []
+  for (const row of rows) {
+    if (!row || METADATA.test(row)) continue
+    // Only the run of timestamps at the front counts; a bracketed `[x]` inside the words is text.
+    const stamps: RegExpExecArray[] = []
+    let end = 0
+    for (const match of row.matchAll(TIMESTAMP)) {
+      if (match.index !== end) break
+      stamps.push(match as RegExpExecArray)
+      end = match.index + match[0].length
+    }
+    const text = row.slice(end).trim()
+    if (!stamps.length || !text) continue
+    for (const [, min, sec, fraction = ''] of stamps) {
+      // "34" is 340 ms, "3" is 300 ms: the field is a decimal fraction, so its width sets its scale.
+      const fractionMs = fraction ? Number(fraction.slice(0, 3).padEnd(3, '0')) : 0
+      out.push({ startMs: Math.max(0, Number(min) * 60_000 + Number(sec) * 1000 + fractionMs - offset), text })
+    }
+  }
+  return out.sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0))
+}
+
+export function parsePlain(text: string): LyricsLine[] {
+  return text
+    .split(/\r?\n/)
+    .map((row) => row.trim())
+    .filter(Boolean)
+    .map((row) => ({ startMs: null, text: row }))
+}
+
+const CLOSE_DURATION_MS = 3_000
+const WRONG_DURATION_MS = 10_000
+const MIN_COVERAGE = 0.6
+const ARTIST_SPLIT = /\s*(?:,|&|;|\/|\bfeat\.?|\bft\.?|\bwith\b|\bx\b)\s*/i
+const TRAILING_QUALIFIER = /\s+[-–—]\s+.*$/
+const BRACKETS = /[([【「『][^)\]】」』]*[)\]】」』]/g
+
+function canonical(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+function comparableTitle(text: string): string {
+  return canonical(text.replace(BRACKETS, ' ').replace(/\s+feat\.?\s.*$/i, '').replace(TRAILING_QUALIFIER, ''))
+}
+
+function alike(a: string, b: string): boolean {
+  const left = comparableTitle(a)
+  return left !== '' && left === comparableTitle(b)
+}
+
+/** Any credit in common is enough: `Clean Bandit` and `Clean Bandit feat. Sean Paul` agree. */
+function artistsOverlap(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false
+  const names = a.split(ARTIST_SPLIT).map(canonical).filter(Boolean)
+  const others = new Set(b.split(ARTIST_SPLIT).map(canonical).filter(Boolean))
+  return names.some((name) => others.has(name))
+}
+
+function durationsAgree(q: LyricsQuery, c: LyricsCandidate): boolean {
+  return q.durationMs != null && c.durationMs != null && Math.abs(q.durationMs - c.durationMs) <= CLOSE_DURATION_MS
+}
+
+/** Mostly transcribed shouting (`AAAAH`, `WOOOO`): matches on paper, tells the reader nothing. */
+function isLowQuality(c: LyricsCandidate): boolean {
+  const lines = (c.synced ?? c.plain ?? '')
+    .split(/\r?\n/)
+    .map((row) => row.replace(/\[[^\]]*]/g, '').trim())
+    .filter(Boolean)
+  if (!lines.length) return true
+  const shouts = lines.filter((line) => !/\p{Ll}/u.test(line) && /(\p{L})\1{2,}/u.test(line.toLowerCase())).length
+  return shouts >= 3 && shouts / lines.length >= 0.17
+}
+
+function plausible(q: LyricsQuery, c: LyricsCandidate): boolean {
+  if (!c.synced?.trim() && !c.plain?.trim()) return false
+  if (q.durationMs != null && c.durationMs != null && Math.abs(q.durationMs - c.durationMs) > WRONG_DURATION_MS) return false
+  return !isLowQuality(c)
+}
+
+/** The title agreeing is enough; so is the artist when the lengths are all but identical. */
+function identifies(q: LyricsQuery, c: LyricsCandidate): boolean {
+  return alike(q.title, c.title) || (artistsOverlap(q.artist, c.artist) && durationsAgree(q, c))
+}
+
+function score(q: LyricsQuery, c: LyricsCandidate): number {
+  let total = 0
+  if (alike(q.title, c.title)) total += 40
+  if (artistsOverlap(q.artist, c.artist)) total += 30
+  const synced = c.synced?.trim() ? parseLrc(c.synced) : []
+  if (synced.length) {
+    total += 200
+    // A sheet that stops in the first part of the song is a stub, and reads as the song stopping.
+    const last = synced[synced.length - 1].startMs ?? 0
+    if (q.durationMs && last < q.durationMs * MIN_COVERAGE) total -= 500
+  }
+  if (durationsAgree(q, c)) total += 25
+  return total
+}
+
+/** The sheet that belongs to the track, or null: most of the catalogue has no lyrics anywhere. */
+export function bestLyrics(q: LyricsQuery, candidates: LyricsCandidate[]): Lyrics | null {
+  let best: { c: LyricsCandidate; s: number } | null = null
+  for (const c of candidates) {
+    if (!plausible(q, c) || !identifies(q, c)) continue
+    const s = score(q, c)
+    if (s > 0 && (!best || s > best.s)) best = { c, s }
+  }
+  if (!best) return null
+  const timed = best.c.synced?.trim() ? parseLrc(best.c.synced) : []
+  if (timed.length) return { synced: true, lines: timed }
+  const plain = best.c.plain ? parsePlain(best.c.plain) : []
+  return plain.length ? { synced: false, lines: plain } : null
+}
+
+interface LrcLibRecord {
+  trackName?: string
+  artistName?: string
+  duration?: number
+  instrumental?: boolean
+  plainLyrics?: string | null
+  syncedLyrics?: string | null
+}
+
+const cache = new Map<string, Promise<Lyrics | null>>()
+
+/** Looks a track's lyrics up once per page load. */
+export function lyricsFor(track: Track): Promise<Lyrics | null> {
+  const hit = cache.get(track.id)
+  if (hit) return hit
+  const identity = identify(track)
+  const query: LyricsQuery = { title: identity.cleanTitle, artist: identity.displayArtist ?? track.artist, durationMs: track.durationMs }
+  const terms = [query.artist, query.title].filter(Boolean).join(' ')
+  const request = fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(terms)}`)
+    .then((response) => (response.ok ? (response.json() as Promise<LrcLibRecord[]>) : []))
+    .then((records) =>
+      bestLyrics(
+        query,
+        records.flatMap((r) =>
+          r.instrumental || !r.trackName
+            ? []
+            : [{ title: r.trackName, artist: r.artistName ?? null, durationMs: r.duration ? r.duration * 1000 : null, plain: r.plainLyrics ?? null, synced: r.syncedLyrics ?? null }],
+        ),
+      ),
+    )
+    .catch(() => {
+      cache.delete(track.id) // a network failure is worth retrying; a miss is not
+      return null
+    })
+  cache.set(track.id, request)
+  return request
+}
+
+/** The line being sung at `ms`, or -1 before the first. */
+export function activeLine(lines: LyricsLine[], ms: number): number {
+  let at = -1
+  for (let i = 0; i < lines.length; i++) {
+    if ((lines[i].startMs ?? Infinity) <= ms) at = i
+    else break
+  }
+  return at
+}

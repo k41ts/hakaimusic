@@ -67,9 +67,16 @@ interface PlayerState {
   setAutoplay: (on: boolean) => void
   setAllowEmbed: (on: boolean) => void
   setExpanded: (on: boolean) => void
+  /** Which side panel Now playing shows. */
+  panel: Panel
+  /** Opens Now playing on `panel`, or closes it when that panel is already showing. */
+  togglePanel: (panel: Panel) => void
+  setPanel: (panel: Panel) => void
   /** Called once by the panel that hosts the (hidden) embed player. */
   attachHost: (element: HTMLElement | null) => void
 }
+
+export type Panel = 'up-next' | 'lyrics' | 'about'
 
 const PlayerContext = createContext<PlayerState | null>(null)
 const STORAGE_KEY = 'hakai.queue.v1'
@@ -118,6 +125,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [shuffle, setShuffle] = useState(false)
   const [autoplay, setAutoplay] = useState(true)
   const [expanded, setExpanded] = useState(false)
+  const [panel, setPanel] = useState<Panel>('up-next')
   const [engine, setEngine] = useState<EngineKind>('audio')
   const [allowEmbed, setAllowEmbedState] = useState(() => localStorage.getItem(EMBED_KEY) === '1')
 
@@ -637,6 +645,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setAllowEmbedState(on)
     },
     setExpanded,
+    panel,
+    setPanel,
+    togglePanel: (next) => {
+      if (expanded && panel === next) return setExpanded(false)
+      setPanel(next)
+      setExpanded(true)
+    },
     attachHost,
   }
 

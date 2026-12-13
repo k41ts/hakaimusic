@@ -97,6 +97,7 @@ export function Search() {
 
   return (
     <div className="page search">
+      <h1 className="sr-only">Search</h1>
       <form
         className="search-box"
         role="search"
@@ -108,6 +109,7 @@ export function Search() {
         <Icon name="search" />
         <input
           ref={input}
+          data-search-field
           type="search"
           value={text}
           placeholder="Songs, artists, playlists"

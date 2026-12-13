@@ -45,6 +45,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [playlists, setPlaylists] = useState<UserPlaylist[]>([])
   const [events, setEvents] = useState<ListeningEvent[]>([])
   const [notInterested, setNotInterested] = useState<NotInterested[]>([])
+  const [resetAt, setResetAt] = useState(0)
 
   useEffect(() => {
     if (!auth) return
@@ -65,6 +66,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setPlaylists([])
       setEvents([])
       setNotInterested([])
+      setResetAt(0)
       return
     }
     const fail = (what: string) => (error: Error) => {
@@ -75,9 +77,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       lib.watchPlaylists(user.uid, setPlaylists, fail('playlists')),
       lib.watchListening(user.uid, setEvents, fail('history')),
       lib.watchNotInterested(user.uid, setNotInterested, fail('feedback')),
+      lib.watchTasteReset(user.uid, setResetAt, fail('settings')),
     ]
     return () => subs.forEach((unsubscribe) => unsubscribe())
   }, [user])
+
+  // A phone that has not synced since a reset can still push older history; it doesn't count.
+  const liveEvents = useMemo(() => (resetAt ? events.filter((e) => e.startedAt >= resetAt) : events), [events, resetAt])
+  const liveRejections = useMemo(
+    () => (resetAt ? notInterested.filter((n) => n.createdAt >= resetAt) : notInterested),
+    [notInterested, resetAt],
+  )
 
   const session = useMemo<Session>(() => {
     const uid = user?.uid
@@ -102,8 +112,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       user,
       loading,
       playlists,
-      events,
-      notInterested,
+      events: liveEvents,
+      notInterested: liveRejections,
       signIn: async () => {
         if (!auth) return
         const provider = new GoogleAuthProvider()
@@ -190,7 +200,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       },
     }
-  }, [user, loading, playlists, events, notInterested])
+  }, [user, loading, playlists, liveEvents, liveRejections])
 
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>
 }

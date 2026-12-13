@@ -102,6 +102,12 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
   margin-left: auto; align-self: stretch; display: flex; align-items: center;
   padding-left: 16px; border-left: 1px solid var(--rule);
 }
+/* Named for screen readers; the search field already says where you are. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.top-panels { display: flex; gap: 4px; margin-right: 8px; }
+.top-panels .icon-button.is-on { color: var(--accent, var(--text)); background: var(--surface); }
+.top-search-key { margin-left: auto; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--rule); color: var(--faint); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.top-search:focus-within .top-search-key { visibility: hidden; }
 .account-chip { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 4px; border-radius: 999px; color: var(--muted); font-weight: 500; }
 .account-chip:hover { background: var(--surface); color: var(--text); }
 .account-chip img { width: 28px; height: 28px; border-radius: 50%; }
@@ -427,6 +433,14 @@ a.np-artist:hover { color: var(--text); text-decoration: underline; text-underli
 .switch input { accent-color: var(--text); width: 18px; height: 18px; margin: 1px 0 0; flex: none; }
 
 /* Up next, with the clock time each song will start if the queue plays through. */
+.lyrics { display: grid; gap: 14px; padding: 16px 0 24px; font-size: 22px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
+.lyrics li { color: var(--text); }
+.lyrics.is-synced li { color: rgba(255, 255, 255, 0.42); transition: color 0.2s; }
+.lyrics.is-synced li.is-past { color: rgba(255, 255, 255, 0.62); }
+.lyrics.is-synced li.is-now { color: var(--text); }
+.lyrics button { text-align: left; font: inherit; color: inherit; }
+.lyrics button:hover { color: var(--text); }
+.lyrics-credit { color: var(--faint); font-size: 12px; padding-bottom: 16px; }
 .queue { margin: 4px -8px 0; }
 .queue li { display: flex; align-items: center; border-radius: 10px; }
 .queue li:hover { background: rgba(255, 255, 255, 0.08); }
@@ -553,6 +567,8 @@ input[type='range']:hover::-moz-range-thumb, input[type='range']:focus-visible::
   .np-engine { position: absolute; right: 0; }
   .np-stage { display: block; }
   .np-side { padding-top: 28px; overflow: visible; }
+  /* The sheet scrolls as one page here; lyrics get their own box so following them never moves the controls. */
+  .lyrics { max-height: 60dvh; overflow-y: auto; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); padding-block: 32px; }
   .np-video { width: 100%; }
   .np-meta { margin-top: 20px; }
   .np-title { font-size: 24px; line-height: 30px; }

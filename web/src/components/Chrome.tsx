@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { askText } from '../state/dialog.tsx'
+import { usePlayer, type Panel } from '../state/player.tsx'
 import { useSession } from '../state/session.tsx'
 import { Icon, type IconName } from './Icon.tsx'
 import { Cover } from './Cover.tsx'
@@ -99,6 +100,49 @@ function Account() {
   )
 }
 
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'
+
+/** Ctrl+K (⌘K on a Mac), or "/" outside a text field, jumps to whichever search field is on screen. */
+function useSearchShortcut() {
+  const player = usePlayer()
+  const { setExpanded } = player
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const typing = (event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')
+      const combo = event.key.toLowerCase() === 'k' && (MOD === 'Meta' ? event.metaKey : event.ctrlKey)
+      if (!combo && !(event.key === '/' && !typing)) return
+      const field = document.querySelector<HTMLInputElement>('[data-search-field]')
+      if (!field) return
+      event.preventDefault()
+      setExpanded(false)
+      field.focus()
+      field.select()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setExpanded])
+}
+
+/** Lyrics and queue, one click from anywhere, the way Spotify keeps them by the player. */
+function PanelButtons() {
+  const player = usePlayer()
+  if (!player.current) return null
+  const button = (panel: Panel, icon: IconName, label: string) => {
+    const on = player.expanded && player.panel === panel
+    return (
+      <button className={`icon-button${on ? ' is-on' : ''}`} aria-label={label} aria-pressed={on} title={label} onClick={() => player.togglePanel(panel)}>
+        <Icon name={icon} size={18} />
+      </button>
+    )
+  }
+  return (
+    <div className="top-panels">
+      {button('lyrics', 'mic', 'Lyrics')}
+      {button('up-next', 'queue', 'Queue')}
+    </div>
+  )
+}
+
 function QuickSearch() {
   const navigate = useNavigate()
   const [text, setText] = useState('')
@@ -114,7 +158,16 @@ function QuickSearch() {
       }}
     >
       <Icon name="search" size={16} />
-      <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search songs, artists, playlists" aria-label="Search" />
+      <input
+        data-search-field
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
+        placeholder="Search songs, artists, playlists"
+        aria-label="Search"
+        aria-keyshortcuts={`${MOD}+K`}
+      />
+      <kbd className="top-search-key" aria-hidden>{MOD === 'Meta' ? '⌘' : 'Ctrl'} K</kbd>
     </form>
   )
 }
@@ -122,6 +175,7 @@ function QuickSearch() {
 export function TopBar() {
   const navigate = useNavigate()
   const location = useLocation()
+  useSearchShortcut()
   return (
     <header className="top-bar">
       <Link to="/" className="wordmark top-wordmark" aria-label="HakaiMusic home">
@@ -137,6 +191,7 @@ export function TopBar() {
       </div>
       {location.pathname !== '/search' && <QuickSearch />}
       <div className="top-account">
+        <PanelButtons />
         <Account />
       </div>
     </header>

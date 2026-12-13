@@ -343,6 +343,9 @@ interface NotInterestedDao {
     @Query("DELETE FROM not_interested WHERE id = :id")
     suspend fun delete(id: String)
 
+    @Query("DELETE FROM not_interested WHERE createdAt < :before")
+    suspend fun deleteBefore(before: Long)
+
     @Query("SELECT * FROM not_interested WHERE syncedAt IS NULL")
     suspend fun unsynced(): List<NotInterestedEntity>
 

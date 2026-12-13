@@ -120,6 +120,14 @@ class DefaultCloudSyncRepository @Inject constructor(
             )
         }
 
+        // A recommendations reset made elsewhere: forget what this device learned before it,
+        // including anything not pushed yet, so none of it comes back on the push below.
+        val resetAt = remote.tasteResetAt(uid) ?: 0L
+        if (resetAt > 0L) {
+            listeningEventDao.deleteBefore(resetAt)
+            notInterestedDao.deleteBefore(resetAt)
+        }
+
         val deletedLocally = deletionDao.idsOfType(FirestoreUserDataSource.TYPE_PLAYLIST).toSet()
         remote.playlists(uid).forEach { cloud ->
             if (cloud.id in deletedLocally) return@forEach
@@ -128,7 +136,7 @@ class DefaultCloudSyncRepository @Inject constructor(
             applyPlaylist(cloud)
         }
 
-        val cloudEvents = remote.listeningEvents(uid, EVENT_PULL_LIMIT)
+        val cloudEvents = remote.listeningEvents(uid, EVENT_PULL_LIMIT).filter { it.startedAt >= resetAt }
         // The track has to exist before the event that points at it: the log is foreign-keyed to
         // it, and an insert for a missing track is an error rather than a skipped row.
         trackDao.upsertAll(cloudEvents.mapNotNull { it.track?.toEntity() })
@@ -150,7 +158,7 @@ class DefaultCloudSyncRepository @Inject constructor(
             .toSet()
         notInterestedDao.insertAllIgnoring(
             remote.notInterested(uid)
-                .filterNot { it.id in deletedFeedback }
+                .filterNot { it.id in deletedFeedback || it.createdAt < resetAt }
                 .map { feedback ->
                     NotInterestedEntity(
                         id = feedback.id,
