@@ -36,7 +36,8 @@ export function Shelf({ title, subtitle, children }: { title: string; subtitle?:
   )
 }
 
-export function TrackCard({ track, list, position, recommended }: { track: Track; list: Track[]; position: number; recommended?: boolean }) {
+/** A song on a Home shelf. Shelves are loose picks, not albums: it plays alone and its radio follows. */
+export function TrackCard({ track, recommended }: { track: Track; recommended?: boolean }) {
   const player = usePlayer()
   const active = player.current?.id === track.id
   const playing = active && player.playing
@@ -46,7 +47,7 @@ export function TrackCard({ track, list, position, recommended }: { track: Track
       <button
         className="card-hit"
         aria-label={playing ? `Pause ${identity.cleanTitle}` : `Play ${identity.cleanTitle}`}
-        onClick={() => (active ? player.toggle() : player.playTracks(list, position))}
+        onClick={() => (active ? player.toggle() : player.playRadio(track))}
       >
         <span className="card-art">
           <Cover track={track} />
@@ -70,7 +71,7 @@ export function TrackCard({ track, list, position, recommended }: { track: Track
 export function CollectionCard({ to, title, subtitle, image, round }: { to: string; title: string; subtitle?: string | null; image?: string | null; round?: boolean }) {
   return (
     <Link className={`card card-hit${round ? ' is-person' : ''}`} to={to}>
-      <span className={`card-art${round ? ' is-round' : ''}`}>{image ? <img src={image} alt="" loading="lazy" /> : <span className="card-blank" />}</span>
+      <span className={`card-art${round ? ' is-round' : ''}`}>{image ? <img src={image} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="card-blank" />}</span>
       <span className="card-title">{title}</span>
       {subtitle && <span className="card-sub">{subtitle}</span>}
     </Link>

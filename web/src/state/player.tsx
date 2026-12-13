@@ -80,15 +80,26 @@ const MAX_SOURCE_RETRIES = 3
 const newKey = () => Math.random().toString(36).slice(2, 10)
 const wrap = (tracks: Track[], auto = false): QueueItem[] => tracks.map((track) => ({ track, key: newKey(), auto }))
 
-function restore(): { queue: QueueItem[]; index: number; volume: number } {
+interface Saved {
+  tracks: Track[]
+  index: number
+  volume?: number
+  /** Positions autoplay added, so they still read "picked for you" after a reload. */
+  auto?: number[]
+  /** The radio's seed, so autoplay keeps following the song the user picked. */
+  seed?: Track | null
+}
+
+function restore(): { queue: QueueItem[]; index: number; volume: number; seed: Track | null } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { queue: [], index: -1, volume: 80 }
-    const saved = JSON.parse(raw) as { tracks: Track[]; index: number; volume?: number }
-    const queue = wrap(saved.tracks ?? [])
-    return { queue, index: Math.min(saved.index ?? -1, queue.length - 1), volume: saved.volume ?? 80 }
+    if (!raw) return { queue: [], index: -1, volume: 80, seed: null }
+    const saved = JSON.parse(raw) as Saved
+    const auto = new Set(saved.auto ?? [])
+    const queue = (saved.tracks ?? []).map((track, i) => wrap([track], auto.has(i))[0])
+    return { queue, index: Math.min(saved.index ?? -1, queue.length - 1), volume: saved.volume ?? 80, seed: saved.seed ?? null }
   } catch {
-    return { queue: [], index: -1, volume: 80 }
+    return { queue: [], index: -1, volume: 80, seed: null }
   }
 }
 
@@ -131,7 +142,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const failuresInRow = useRef(0)
   const extending = useRef(false)
   /** The song a radio started from: autoplay keeps following its artist. */
-  const radioSeed = useRef<Track | null>(null)
+  const radioSeed = useRef<Track | null>(initial.seed)
 
   // --- Listening log -----------------------------------------------------------------------------
   const listening = useRef<{ track: Track; startedAt: number; playedMs: number; since: number | null } | null>(null)
@@ -401,7 +412,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ tracks: queue.slice(0, 200).map((q) => q.track), index, volume }))
+      const kept = queue.slice(0, 200)
+      const saved: Saved = {
+        tracks: kept.map((q) => q.track),
+        index,
+        volume,
+        auto: kept.flatMap((q, i) => (q.auto ? [i] : [])),
+        seed: radioSeed.current,
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
     }, 300)
     return () => clearTimeout(timer)
   }, [queue, index, volume])

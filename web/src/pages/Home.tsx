@@ -28,8 +28,8 @@ function TrackShelf({ title, subtitle, tracks, recommended }: { title: string; s
   if (tracks.length === 0) return null
   return (
     <Shelf title={title} subtitle={subtitle}>
-      {tracks.map((track, i) => (
-        <TrackCard key={track.id} track={track} list={tracks} position={i} recommended={recommended} />
+      {tracks.map((track) => (
+        <TrackCard key={track.id} track={track} recommended={recommended} />
       ))}
     </Shelf>
   )
@@ -62,7 +62,7 @@ function Billboard({ track, line }: { track: Track; line: string }) {
   const active = player.current?.id === track.id
   return (
     <section className="billboard" aria-label="Featured song">
-      <img className="billboard-img" src={cover(track)} alt="" />
+      <img className="billboard-img" src={cover(track)} alt="" referrerPolicy="no-referrer" />
       <Cover track={track} size="large" className="billboard-cover" lazy={false} />
       <div className="billboard-body">
         <p className="billboard-line">{line}</p>

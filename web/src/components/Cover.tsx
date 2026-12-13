@@ -31,6 +31,8 @@ export function Cover({ track, size = 'small', className = '', lazy = true }: { 
         className={letterboxed ? 'is-letterboxed' : undefined}
         src={coverUrl(track, used)}
         alt=""
+        // Google refuses some album art when the request names another site as its referrer.
+        referrerPolicy="no-referrer"
         loading={lazy ? 'lazy' : undefined}
         onError={() => !fallback && size === 'large' && setFailedId(track.id)}
       />

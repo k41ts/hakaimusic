@@ -37,13 +37,13 @@ function CollectionHeader(props: {
     <header className="collection-head">
       {backdrop && (
         <div className="collection-backdrop" aria-hidden>
-          <img src={backdrop} alt="" />
+          <img src={backdrop} alt="" referrerPolicy="no-referrer" />
         </div>
       )}
       {props.mosaic ? (
         <Mosaic tracks={props.mosaic} size={168} />
       ) : (
-        <div className={`collection-art${props.round ? ' is-round' : ''}`}>{props.image ? <img src={props.image} alt="" /> : <span className="card-blank" />}</div>
+        <div className={`collection-art${props.round ? ' is-round' : ''}`}>{props.image ? <img src={props.image} alt="" referrerPolicy="no-referrer" /> : <span className="card-blank" />}</div>
       )}
       <div className="collection-info">
         <h1>{props.title}</h1>

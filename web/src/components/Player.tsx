@@ -208,7 +208,7 @@ export function NowPlaying() {
     >
       {track && (
         <div className="np-backdrop" aria-hidden>
-          <img key={track.id} src={cover(track)} alt="" />
+          <img key={track.id} src={cover(track)} alt="" referrerPolicy="no-referrer" />
         </div>
       )}
       <div className="np-stage">
