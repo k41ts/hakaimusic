@@ -361,6 +361,11 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .library-card .mosaic { width: 100% !important; height: auto !important; aspect-ratio: 1; margin-bottom: 8px; }
 .library-card:hover .mosaic img { filter: brightness(0.72); }
 .signin-panel { background: var(--surface); border-radius: var(--r-card); padding: 24px; max-width: 480px; display: grid; gap: 16px; justify-items: start; color: var(--muted); }
+.taste-reset { display: flex; align-items: center; gap: 16px; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--rule); flex-wrap: wrap; }
+.taste-reset div { flex: 1; min-width: 240px; }
+.taste-reset h2 { margin: 0 0 4px; font-size: 16px; }
+.taste-reset p { margin: 0; color: var(--muted); font-size: 14px; }
+.taste-reset + .account { margin-top: 24px; }
 .account { display: flex; align-items: center; gap: 14px; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--rule); }
 .account img { width: 40px; height: 40px; border-radius: 50%; }
 .account div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -393,7 +398,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .np-collapse { display: grid; }
 .np-label { color: var(--muted); font-size: 13px; font-weight: 500; }
 .np-engine { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.5); color: var(--muted); font-size: 11px; white-space: nowrap; }
-/* The cover, in YouTube's own 16:9. The fallback iframe, when used, fills the same box underneath,
+/* The cover, square like the rest. The fallback iframe, when used, fills the same box underneath,
    never shown and never clickable, so the embed's own title bar and logo do not appear. */
 .np-video {
   position: relative; aspect-ratio: 1; width: min(100%, 460px, calc(100dvh - var(--bar) - 330px)); border-radius: 12px; overflow: hidden; align-self: center;

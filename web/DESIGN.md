@@ -35,9 +35,10 @@ fill the screen and fade into the black.
   Weights 500 / 600 / 700, with 700 only on the playlist name. Tabular figures on times and counts.
 
 ## Artwork
-- YouTube frames are shown at their own 16:9 shape everywhere, using mqdefault (320px) for cards and
-  rows and hq720 for the now-playing cover (falling back to mqdefault). They are never square-cropped,
-  because hqdefault's 4:3 frame carries black bars.
+- Every cover is square, like a record sleeve, never a 16:9 video frame. Songs found through
+  YouTube Music carry real album art (googleusercontent), requested at 226px for cards and rows and
+  720px for the now-playing cover. A track that only has a video thumbnail (older playlist entries)
+  shows hqdefault cropped to its centre, scaled past the 4:3 frame's black bars, or hq720 when large.
 - A user playlist shows a 2×2 mosaic of its first four covers, as the phone app does, or one cover
   when it has fewer than four songs.
 - Radii: artwork 4–6px, cover 8–10px, tiles 12px, dialogs 16px, controls fully round.

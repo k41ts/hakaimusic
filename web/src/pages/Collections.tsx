@@ -181,6 +181,40 @@ export function UserPlaylistPage() {
   )
 }
 
+/** Lets someone start their recommendations over, e.g. after a shared device or a phase they're done with. */
+function TasteReset() {
+  const session = useSession()
+  const [busy, setBusy] = useState(false)
+  const plays = session.events.length
+  const rejected = session.notInterested.length
+  const empty = plays === 0 && rejected === 0
+  // The history watch stops at 500 events, so past that the real count is unknown.
+  const playsText = plays >= 500 ? '500+ plays' : `${plays} ${plays === 1 ? 'play' : 'plays'}`
+
+  const reset = async () => {
+    const sure = await askConfirm('Reset your recommendations?', {
+      body: 'This deletes your listening history and every song you marked “Not interested”. Home and Up next start from scratch. Your playlists stay. History already saved on your phone stays there.',
+      action: 'Reset',
+    })
+    if (!sure) return
+    setBusy(true)
+    await session.resetTaste()
+    setBusy(false)
+  }
+
+  return (
+    <section className="taste-reset" aria-labelledby="taste-reset-title">
+      <div>
+        <h2 id="taste-reset-title">Recommendations</h2>
+        <p>{empty ? 'Nothing learned yet. Play a few songs and Home starts picking for you.' : `Learned from ${playsText} and ${rejected} ${rejected === 1 ? 'song' : 'songs'} marked “Not interested”.`}</p>
+      </div>
+      <button className="button" onClick={reset} disabled={busy || empty}>
+        {busy ? 'Resetting…' : 'Reset recommendations'}
+      </button>
+    </section>
+  )
+}
+
 export function Library() {
   const session = useSession()
   if (!session.configured) {
@@ -228,6 +262,7 @@ export function Library() {
           ))}
         </section>
       )}
+      <TasteReset />
       <section className="account">
         {session.user.photoURL ? <img src={session.user.photoURL} alt="" referrerPolicy="no-referrer" /> : <Icon name="user" size={32} />}
         <div>

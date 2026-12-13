@@ -15,6 +15,7 @@
 import {
   collection,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -207,4 +208,34 @@ export async function undoNotInterested(uid: string, id: string) {
   batch.set(doc(col(uid, 'deletions'), id), { entityType: TYPE_NOT_INTERESTED, deletedAt: Date.now() })
   batch.delete(doc(col(uid, 'notInterested'), id))
   await batch.commit()
+}
+
+/** Writes per batch: Firestore allows 500, and a feedback delete costs two (tombstone + delete). */
+const BATCH_SIZE = 400
+
+/**
+ * Forgets what the recommendations learned: the whole listening log and every "Not interested"
+ * verdict. Feedback gets tombstones so the phone drops its copies on its next sync. Listening
+ * events have no tombstone type on the phone, so its already-synced local log stays there; the
+ * phone never pushes a synced event twice, so the cloud log stays empty.
+ */
+export async function resetTaste(uid: string): Promise<void> {
+  const database = requireDb()
+  for (;;) {
+    const page = await getDocs(query(col(uid, 'listeningEvents'), limit(BATCH_SIZE)))
+    if (page.empty) break
+    const batch = writeBatch(database)
+    page.docs.forEach((document) => batch.delete(document.ref))
+    await batch.commit()
+  }
+  const feedback = (await getDocs(col(uid, 'notInterested'))).docs
+  for (let i = 0; i < feedback.length; i += BATCH_SIZE / 2) {
+    const batch = writeBatch(database)
+    const now = Date.now()
+    for (const document of feedback.slice(i, i + BATCH_SIZE / 2)) {
+      batch.set(doc(col(uid, 'deletions'), document.id), { entityType: TYPE_NOT_INTERESTED, deletedAt: now })
+      batch.delete(document.ref)
+    }
+    await batch.commit()
+  }
 }

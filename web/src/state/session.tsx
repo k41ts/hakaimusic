@@ -33,6 +33,8 @@ interface Session {
   moveInPlaylist: (id: string, from: number, to: number) => Promise<void>
   recordListening: (track: Track, startedAt: number, playedMs: number, completed: boolean) => void
   markNotInterested: (track: Track, artist: string | null) => Promise<void>
+  /** Clears listening history and feedback. Resolves to whether it worked. */
+  resetTaste: () => Promise<boolean>
 }
 
 const SessionContext = createContext<Session | null>(null)
@@ -175,6 +177,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           await lib.markNotInterested(uid, track, artist)
           toast('Got it — fewer like this')
         }),
+      resetTaste: async () => {
+        if (!uid) return false
+        try {
+          await lib.resetTaste(uid)
+          toast('Recommendations reset')
+          return true
+        } catch (error) {
+          console.error('reset taste', error)
+          toast('Resetting recommendations failed')
+          return false
+        }
+      },
     }
   }, [user, loading, playlists, events, notInterested])
 
