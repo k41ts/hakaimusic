@@ -6,6 +6,7 @@ import { DialogHost } from './state/dialog.tsx'
 import { NowPlaying, PlayerBar } from './components/Player.tsx'
 import { Library, RemoteCollectionPage, UserPlaylistPage } from './pages/Collections.tsx'
 import { WrappedPage } from './pages/Wrapped.tsx'
+import { ChannelPage } from './pages/Artist.tsx'
 import { Home } from './pages/Home.tsx'
 import { Search } from './pages/Search.tsx'
 import { usePlayer } from './state/player.tsx'
@@ -33,7 +34,8 @@ export function App() {
           <Route path="/wrapped" element={<WrappedPage />} />
           <Route path="/playlist/:id" element={<UserPlaylistPage />} />
           <Route path="/yt-playlist/:id" element={<RemoteCollectionPage type="playlist" />} />
-          <Route path="/channel/:id" element={<RemoteCollectionPage type="channel" />} />
+          <Route path="/channel/:id" element={<ChannelPage />} />
+          <Route path="/artist/:id" element={<ChannelPage />} />
           <Route path="*" element={<div className="page"><p className="empty">Nothing lives at this address.</p></div>} />
         </Routes>
       </main>

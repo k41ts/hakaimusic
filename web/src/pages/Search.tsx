@@ -4,15 +4,33 @@ import { Icon } from '../components/Icon.tsx'
 import { CollectionCard, Shelf } from '../components/Shelf.tsx'
 import { TrackList } from '../components/TrackRow.tsx'
 import { api } from '../lib/api.ts'
-import type { SearchFilter, SearchResult, Track } from '../lib/types.ts'
+import type { ChannelSummary, SearchFilter, SearchResult, Track } from '../lib/types.ts'
 import { resultId } from '../lib/types.ts'
 
 const FILTERS: { id: SearchFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'songs', label: 'Songs' },
   { id: 'playlists', label: 'Playlists' },
-  { id: 'channels', label: 'Channels' },
+  { id: 'channels', label: 'Artists' },
 ]
+
+const looseName = (name: string) => name.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '')
+
+/**
+ * Artists before other channels, and each artist once: YouTube lists an artist's own channel and
+ * the "- Topic" channel it makes for their releases, and both open the same artist page.
+ */
+function artistsFirst(channels: ChannelSummary[]): ChannelSummary[] {
+  const seen = new Set<string>()
+  const artists = channels.filter((c) => {
+    if (!c.isArtist) return false
+    const key = looseName(c.name)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return [...artists, ...channels.filter((c) => !c.isArtist)]
+}
 
 export function Search() {
   const [params, setParams] = useSearchParams()
@@ -93,7 +111,7 @@ export function Search() {
 
   const tracks: Track[] = results.flatMap((r) => (r.kind === 'track' ? [r.track] : []))
   const playlists = results.flatMap((r) => (r.kind === 'playlist' ? [r.playlist] : []))
-  const channels = results.flatMap((r) => (r.kind === 'channel' ? [r.channel] : []))
+  const channels = artistsFirst(results.flatMap((r) => (r.kind === 'channel' ? [r.channel] : [])))
 
   return (
     <div className="page search">
@@ -171,9 +189,16 @@ export function Search() {
       {status === 'done' && (
         <>
           {channels.length > 0 && (
-            <Shelf title={filter === 'channels' ? 'Channels' : 'Artists and channels'}>
+            <Shelf title="Artists and channels">
               {channels.map((c) => (
-                <CollectionCard key={c.id} to={`/channel/${c.id}`} title={c.name} subtitle={c.subtitle} image={c.avatarUrl} round />
+                <CollectionCard
+                  key={c.id}
+                  to={`/channel/${c.id}`}
+                  title={c.name}
+                  subtitle={c.isArtist ? 'Artist' : ['Channel', c.subtitle].filter(Boolean).join(' • ')}
+                  image={c.avatarUrl}
+                  round
+                />
               ))}
             </Shelf>
           )}

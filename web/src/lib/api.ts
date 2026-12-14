@@ -1,4 +1,4 @@
-import type { RemoteCollection, SearchFilter, SearchPage, Track } from './types.ts'
+import type { ArtistPage, RemoteCollection, SearchFilter, SearchPage, Track } from './types.ts'
 
 async function get<T>(params: Record<string, string | null | undefined>, signal?: AbortSignal): Promise<T> {
   const query = new URLSearchParams()
@@ -17,6 +17,7 @@ export const api = {
   playlist: (id: string, continuation?: string | null) =>
     get<RemoteCollection>({ op: 'playlist', id, continuation }),
   artist: (id: string | null, name: string) => get<{ id: string | null; photoUrl: string | null }>({ op: 'artist', id, name }),
+  artistPage: (id: string) => get<{ artist: ArtistPage | null }>({ op: 'artistPage', id }),
   channel: (id: string, continuation?: string | null) =>
     get<RemoteCollection>({ op: 'channel', id, continuation }),
 }

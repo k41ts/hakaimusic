@@ -2,8 +2,9 @@
  * The one HTTP entry point the client talks to: `/api/yt?op=…`. Shared by the Vercel function in
  * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
  */
+import { artistPage } from './artist.ts'
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
-import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
+import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks, searchArtists } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
@@ -56,13 +57,17 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
           return { body: page, maxAge: 600 }
         }
         if (!continuation) {
-          const [songs, web] = await Promise.all([
+          const [songs, web, artists] = await Promise.all([
             music('search', { query: q, params: MUSIC_SONGS_PARAMS }).catch(() => null),
             filter === 'all' ? innertube('search', { query: q }) : Promise.resolve(null),
+            filter === 'all' ? searchArtists(q).catch(() => []) : Promise.resolve([]),
           ])
           const tracks = songs ? parseMusicTracks(songs) : []
           if (tracks.length) {
-            const others = web ? parseResults(web).filter((r) => r.kind !== 'track') : []
+            const others = [
+              ...artists.map((channel) => ({ kind: 'channel' as const, channel })),
+              ...(web ? parseResults(web).filter((r) => r.kind !== 'track') : []),
+            ]
             const token = songs ? findContinuation(songs) : null
             const page: SearchPage = { results: [...tracks.map((track) => ({ kind: 'track' as const, track })), ...others], continuation: token ? `m:${token}` : null }
             return { body: page, maxAge: 600 }
@@ -103,7 +108,8 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
         : await innertube('browse', { browseId })
       const collection: RemoteCollection = {
         id,
-        title: continuation ? null : headerTitle(raw),
+        // YouTube titles an album's playlist "Album - Teh Hijau".
+        title: continuation ? null : (headerTitle(raw)?.replace(/^Album\s+-\s+/, '') ?? null),
         thumbnailUrl: continuation ? null : headerThumbnail(raw),
         tracks: parseTracks(raw),
         continuation: findContinuation(raw),
@@ -116,6 +122,11 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
       const name = param(url, 'name', 200)
       if (!id && !name) throw new BadRequest('id or name required')
       return { body: await artistPhoto(id, name), maxAge: 86_400 }
+    }
+    case 'artistPage': {
+      // { artist: null } for a channel that is not an artist, so the client shows it as a channel.
+      const id = required(url, 'id', CHANNEL_ID)
+      return { body: { artist: await artistPage(id) }, maxAge: 3600 }
     }
     case 'channel': {
       const id = required(url, 'id', CHANNEL_ID)

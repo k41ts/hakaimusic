@@ -15,9 +15,11 @@ interface Props {
   showIndex?: boolean
   /** A loose list (search results): play the song alone and let its artist's radio follow. */
   radio?: boolean
+  /** A column between the title and the length, such as an artist's "274M plays". */
+  detail?: string | null
 }
 
-export function TrackRow({ track, list, position, playlistId, recommended, showIndex, radio }: Props) {
+export function TrackRow({ track, list, position, playlistId, recommended, showIndex, radio, detail }: Props) {
   const player = usePlayer()
   const active = player.current?.id === track.id
   const identity = identify(track)
@@ -35,6 +37,7 @@ export function TrackRow({ track, list, position, playlistId, recommended, showI
           <span className="track-title">{identity.cleanTitle}</span>
           <span className="track-sub">{displayArtist(track)}</span>
         </span>
+        {detail !== undefined && <span className="track-detail num">{detail}</span>}
         <span className="track-duration num">{formatMs(track.durationMs)}</span>
       </button>
       <TrackMenu track={track} playlistId={playlistId} recommended={recommended} />

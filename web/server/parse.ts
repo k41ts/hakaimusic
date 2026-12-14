@@ -228,11 +228,14 @@ function parseChannel(renderer: Obj): ChannelSummary | null {
   const id = str(renderer, 'channelId')
   const name = text(renderer, 'title')
   if (!id || !name) return null
+  const badges = Array.isArray(renderer.ownerBadges) ? renderer.ownerBadges : []
+  const verifiedArtist = badges.some((badge) => isObj(badge) && isObj(badge.metadataBadgeRenderer) && badge.metadataBadgeRenderer.style === 'BADGE_STYLE_TYPE_VERIFIED_ARTIST')
   return {
     id,
-    name,
+    name: name.replace(/\s+-\s+Topic$/, ''),
     avatarUrl: bestThumbnail(renderer),
     subtitle: text(renderer, 'videoCountText') ?? text(renderer, 'subscriberCountText'),
+    isArtist: verifiedArtist || /\s-\sTopic$/.test(name),
   }
 }
 

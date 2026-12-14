@@ -118,10 +118,10 @@ export function RemoteCollectionPage({ type }: { type: 'playlist' | 'channel' })
   return (
     <div className="page">
       <CollectionHeader
-        kind={type === 'playlist' ? 'YouTube playlist' : 'Channel'}
+        kind={type === 'channel' ? 'Channel' : id.startsWith('OLAK5uy_') ? 'Album' : 'YouTube playlist'}
         title={title}
         image={(photo?.id === id ? photo.url : null) ?? data.thumbnailUrl ?? art(data.tracks[0]?.thumbnailUrl)}
-        detail={`${data.tracks.length}${data.continuation ? '+' : ''} songs`}
+        detail={`${data.tracks.length}${data.continuation ? '+' : ''} ${data.tracks.length === 1 && !data.continuation ? 'song' : 'songs'}`}
         tracks={data.tracks}
         round={type === 'channel'}
       >

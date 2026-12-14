@@ -7,7 +7,7 @@
  * the uploader liked. Its radio (`RDAMVM<id>`) is the "start radio" mix YouTube Music builds from
  * one song, which leans on that song's artist. Neither needs an API key.
  */
-import type { Track } from '../src/lib/types.ts'
+import type { ChannelSummary, Track } from '../src/lib/types.ts'
 
 const BASE_URL = 'https://music.youtube.com/youtubei/v1'
 const ORIGIN = 'https://music.youtube.com'
@@ -114,7 +114,11 @@ function listItem(renderer: Obj): Track | null {
   // A song's byline reads "Artist • Album • 3:33"; a row of a different kind starts "Video • ".
   const label = byline[0]?.text?.trim()
   if (label === 'Video' || label === 'Episode' || label === 'Podcast') return null
-  const duration = [...byline].reverse().find((run) => DURATION.test(run.text?.trim() ?? ''))?.text?.trim()
+  // Search rows end their byline with the length; playlist and album rows keep it in a column
+  // of its own on the right.
+  const fixed = Array.isArray(renderer.fixedColumns) ? renderer.fixedColumns.filter(isObj) : []
+  const fixedRuns = fixed.flatMap((col) => (isObj(col.musicResponsiveListItemFixedColumnRenderer) ? runsOf(col.musicResponsiveListItemFixedColumnRenderer.text) : []))
+  const duration = [...byline, ...fixedRuns].reverse().find((run) => DURATION.test(run.text?.trim() ?? ''))?.text?.trim()
   return { id, title, ...credits(byline), thumbnailUrl: lastThumb(renderer.thumbnail), durationMs: durationMs(duration) }
 }
 
@@ -265,4 +269,46 @@ export async function artistSongs(id: string): Promise<Track[]> {
     if (songs.length) return songs
   }
   return parseMusicTracks(page)
+}
+
+/**
+ * Artists whose name is what was searched for, or part of it ("tulus", "tulus teh hijau"), from
+ * YouTube Music's artist search: what Spotify puts at the top of its results. A search for a
+ * song or a soundtrack names no artist, and gets none, rather than whoever YouTube offers; nor
+ * does a page named like a song that nobody listens to.
+ */
+export async function searchArtists(query: string, max = 3): Promise<ChannelSummary[]> {
+  const raw = await music('search', { query, params: MUSIC_ARTISTS_PARAMS })
+  const wanted = looseName(query)
+  const found: ChannelSummary[] = []
+  const visit = (node: unknown) => {
+    if (found.length >= max) return
+    if (Array.isArray(node)) return node.forEach(visit)
+    if (!isObj(node)) return
+    const item = node.musicResponsiveListItemRenderer
+    if (!isObj(item)) return Object.values(node).forEach(visit)
+    const columns = Array.isArray(item.flexColumns) ? item.flexColumns.filter(isObj) : []
+    const column = (i: number) => {
+      const inner = columns[i]?.musicResponsiveListItemFlexColumnRenderer
+      return isObj(inner) ? runsOf(inner.text).map((r) => r.text ?? '').join('').trim() : ''
+    }
+    const endpoint = isObj(item.navigationEndpoint) ? item.navigationEndpoint.browseEndpoint : null
+    const id = isObj(endpoint) ? endpoint.browseId : null
+    const name = column(0)
+    const key = looseName(name)
+    if (typeof id !== 'string' || !/^UC[\w-]{22}$/.test(id) || !key || !(wanted.includes(key) || key.includes(wanted))) return
+    // A real artist has listeners; a page that only shares a song's name has a few subscribers.
+    if (!/monthly/i.test(column(1))) return
+    const photo = lastThumb(item.thumbnail)
+    found.push({
+      id,
+      name,
+      avatarUrl: photo && /^https:\/\/(yt3|lh3)\.googleusercontent\.com\//.test(photo) ? `${photo.replace(/=[^/=]*$/, '')}=w320-h320-p-l90-rj` : photo,
+      // "Artist • 2.4M subscribers": the kind is said by the card already.
+      subtitle: column(1).replace(/^Artist\s*•\s*/, '') || null,
+      isArtist: true,
+    })
+  }
+  visit(raw)
+  return found
 }
