@@ -8,6 +8,12 @@ enum class MetadataConfidence {
     /** The title carried a recognisable `Artist - Title` shape, so the artist is a real reading. */
     PARSED_TITLE,
 
+    /**
+     * The title names no artist, but the track is a YouTube Music song or a "- Topic" upload, whose
+     * artist field is the artist YouTube credits rather than whoever uploaded it.
+     */
+    CREDITED,
+
     /** No usable pattern. The artist is genuinely unknown; the uploader is *not* substituted for it. */
     UNKNOWN,
 }
@@ -218,7 +224,8 @@ object TrackMetadata {
         val uploader = track.artist?.trim()?.takeIf { it.isNotEmpty() }
         val (artistPart, titlePart) = split(track.title)
 
-        val artists = artistPart?.let(::parseArtists).orEmpty()
+        val titleArtists = artistPart?.let(::parseArtists).orEmpty()
+        val artists = titleArtists.ifEmpty { creditedArtists(track) }
         val cleanTitle = titlePart.stripDecoration().ifBlank { track.title }
 
         // The variant is looked for across the whole title: "Tabun (Live)" and "Tabun - Live at
@@ -241,10 +248,10 @@ object TrackMetadata {
             // Latin even when everything it publishes is not.
             language = LanguageSignal.detect(track.title),
             styles = StyleTags.of(track.title),
-            confidence = if (artists.isEmpty()) {
-                MetadataConfidence.UNKNOWN
-            } else {
-                MetadataConfidence.PARSED_TITLE
+            confidence = when {
+                titleArtists.isNotEmpty() -> MetadataConfidence.PARSED_TITLE
+                artists.isNotEmpty() -> MetadataConfidence.CREDITED
+                else -> MetadataConfidence.UNKNOWN
             },
             normalizedTrackId = identityOf(artistKey, titleKey, variant),
             aliasTrackIds = titleAliases
@@ -317,6 +324,25 @@ object TrackMetadata {
         if (left.isEmpty() || right.isEmpty()) return null to title
         return left to right
     }
+
+    /**
+     * The artist field, when it is a credit rather than a channel: on a YouTube Music song, whose
+     * square album art comes from Google's image server where an upload's is a video frame from
+     * `i.ytimg.com`, and on a "- Topic" upload, which YouTube makes for the artist's releases.
+     *
+     * "Golden Network" or "Phonk Club" uploading a song is neither, and stays an uploader: those are
+     * plain YouTube uploads with a video frame for a thumbnail.
+     */
+    private fun creditedArtists(track: Track): List<String> {
+        val field = track.artist?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val topic = TOPIC_SUFFIX.find(field)
+        if (topic != null) return parseArtists(field.take(topic.range.first))
+        val art = track.thumbnailUrl ?: return emptyList()
+        return if (MUSIC_ART.containsMatchIn(art)) parseArtists(field) else emptyList()
+    }
+
+    private val TOPIC_SUFFIX = Regex("""\s+-\s+Topic$""")
+    private val MUSIC_ART = Regex("""^https://(lh3|yt3)\.googleusercontent\.com/""")
 
     private fun parseArtists(raw: String): List<String> {
         val cleaned = raw.stripDecoration()

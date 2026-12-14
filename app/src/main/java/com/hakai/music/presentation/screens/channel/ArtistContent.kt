@@ -98,6 +98,12 @@ fun ArtistContent(
     }
     val canShowMore = artist.popular.size + rest.size > POPULAR_SHOWN
     val songs = artist.songs.ifEmpty { artist.popular.map { it.track } }
+    // A song played from Popular goes on with the rest of the artist's songs, not with whatever the
+    // recommendations would pick after five of them.
+    val popularQueue = popular.map { it.first }.let { shown ->
+        val ids = shown.map { it.id }.toSet()
+        shown + songs.filterNot { it.id in ids }
+    }
     val padding = HakaiTheme.spacing.screenPadding
 
     val listState = rememberLazyListState()
@@ -161,7 +167,7 @@ fun ArtistContent(
                         TrackRow(
                             track = track,
                             subtitle = plays,
-                            onClick = { onPlay(popular.map { it.first }, index) },
+                            onClick = { onPlay(popularQueue, index) },
                             onMenuClick = { onTrackMenu(track, null) },
                             modifier = Modifier.weight(1f),
                         )

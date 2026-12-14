@@ -131,11 +131,15 @@ object ContentClassifier {
         }
 
         // 3. An artist credit in the title is itself weak evidence of a music upload: talk content
-        //    is rarely titled "Artist - Something".
+        //    is rarely titled "Artist - Something". So is YouTube Music crediting an artist.
         val identity = TrackMetadata.of(track)
-        if (identity.confidence == MetadataConfidence.PARSED_TITLE) {
+        if (identity.confidence != MetadataConfidence.UNKNOWN) {
             musicEvidence += CREDIT_WEIGHT
-            reasons += "title carries an artist credit"
+            reasons += if (identity.confidence == MetadataConfidence.PARSED_TITLE) {
+                "title carries an artist credit"
+            } else {
+                "YouTube Music credits an artist"
+            }
         }
 
         // 4. Style words — the same weak genre stand-in the profile uses.

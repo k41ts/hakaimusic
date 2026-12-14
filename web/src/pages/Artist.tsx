@@ -49,6 +49,10 @@ function Artist({ artist }: { artist: ArtistPage }) {
   const canShowMore = artist.popular.length + artist.songs.filter((t) => !popularIds.has(t.id)).length > POPULAR_SHOWN
 
   const songs = artist.songs.length ? artist.songs : artist.popular
+  // A song played from Popular goes on with the rest of the artist's songs, not with whatever the
+  // radio would pick after five of them.
+  const shownIds = new Set(popular.map((t) => t.id))
+  const popularQueue = [...popular, ...songs.filter((t) => !shownIds.has(t.id))]
   const playingHere = !!player.current && songs.some((t) => t.id === player.current?.id)
   const releases = discography === 'albums' ? artist.albums : artist.singles
 
@@ -92,7 +96,7 @@ function Artist({ artist }: { artist: ArtistPage }) {
           <h2 id="popular-title">Popular</h2>
           <div className="track-list">
             {popular.map((track, i) => (
-              <TrackRow key={track.id} track={track} list={popular} position={i} showIndex detail={track.plays ?? null} />
+              <TrackRow key={track.id} track={track} list={popularQueue} position={i} showIndex detail={track.plays ?? null} />
             ))}
           </div>
           {canShowMore && (

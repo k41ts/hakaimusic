@@ -57,7 +57,12 @@ class DefaultLyricsRepository @Inject constructor(
         val query = LyricsQuery(
             trackId = track.id,
             title = identity.cleanTitle,
-            artist = identity.displayArtist,
+            // A title that names no artist ("Sanctuary" on Joji's channel) is asked with its channel
+            // instead. Asking with no artist at all finds every other song of that name first; a
+            // channel that is not the artist only costs a second ask by title, below, and the
+            // matcher still wants the title and the artist or the length to agree.
+            artist = identity.displayArtist
+                ?: track.artist?.replace(CHANNEL_DECORATION, "")?.trim()?.ifEmpty { null },
             durationMs = track.durationMs,
         )
         var asked = ask(query)
@@ -171,8 +176,11 @@ class DefaultLyricsRepository @Inject constructor(
         /** A real miss is retried after this: sheets get added to the database all the time. */
         const val MISS_TTL_MS = 3L * 24 * 60 * 60 * 1000
         const val CACHE_RULES_KEY = "lyrics_cache_rules"
-        const val CACHE_RULES = "2"
+        // 3: songs whose title names no artist are now asked with their channel; the misses
+        // remembered for them before are asked again.
+        const val CACHE_RULES = "3"
         const val NO_SOURCE = "none"
+        val CHANNEL_DECORATION = Regex("""\s*(?:-\s*topic|vevo|official(?:\s+(?:channel|music))?)$""", RegexOption.IGNORE_CASE)
         const val MILLIS_PER_MINUTE = 60_000L
         const val MILLIS_PER_SECOND = 1_000L
     }

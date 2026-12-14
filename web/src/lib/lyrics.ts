@@ -9,6 +9,8 @@
 import { identify } from './identity.ts'
 import type { Track } from './types.ts'
 
+const CHANNEL_DECORATION = /\s*(?:-\s*topic|vevo|official(?:\s+(?:channel|music))?)$/i
+
 export interface LyricsLine {
   /** Milliseconds from the start, or null for an unsynced sheet. */
   startMs: number | null
@@ -208,7 +210,9 @@ export function lyricsFor(track: Track): Promise<Lyrics | null> {
   if (hit) return hit
   if (looksInstrumental(track.title, track.artist)) return Promise.resolve(null)
   const identity = identify(track)
-  const query: LyricsQuery = { title: identity.cleanTitle, artist: identity.displayArtist ?? track.artist, durationMs: track.durationMs }
+  // A title that names no artist is asked with its channel, minus " - Topic", "VEVO" and the like.
+  const channel = track.artist?.replace(CHANNEL_DECORATION, '').trim() || null
+  const query: LyricsQuery = { title: identity.cleanTitle, artist: identity.displayArtist ?? channel, durationMs: track.durationMs }
   const terms = [query.artist, query.title].filter(Boolean).join(' ')
   const request = fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(terms)}`)
     .then((response) => (response.ok ? (response.json() as Promise<LrcLibRecord[]>) : []))

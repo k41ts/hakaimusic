@@ -82,6 +82,28 @@ class RecommendationEngineTest {
     }
 
     @Test
+    fun `a YouTube Music song or a Topic upload keeps the artist it credits`() {
+        // YouTube Music's own album art: the artist field is the credited artist, not a channel.
+        val song = TrackMetadata.of(
+            track("m", "Glimpse of Us", uploader = "Joji")
+                .copy(thumbnailUrl = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"),
+        )
+        assertEquals(listOf("joji"), song.artists)
+        assertEquals("Joji", song.displayArtist)
+        assertEquals(MetadataConfidence.CREDITED, song.confidence)
+
+        val topic = TrackMetadata.of(track("t", "Sanctuary", uploader = "Joji - Topic"))
+        assertEquals("Joji", topic.displayArtist)
+
+        // The same title on a plain upload, with a video frame for a thumbnail, is still unknown.
+        val upload = TrackMetadata.of(
+            track("u", "Glimpse of Us", uploader = "Lyrics Hub")
+                .copy(thumbnailUrl = "https://i.ytimg.com/vi/u/hqdefault.jpg"),
+        )
+        assertNull(upload.displayArtist)
+    }
+
+    @Test
     fun `an unattributable title reports unknown rather than borrowing the uploader`() {
         val identity = TrackMetadata.of(track("b", "BARUDAK PHONK TERROR", uploader = "Phonk Club"))
         assertTrue(identity.artists.isEmpty())
