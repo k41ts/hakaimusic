@@ -33,6 +33,9 @@ data object SettingsRoute
 data object QueueRoute
 
 @Serializable
+data object WrappedRoute
+
+@Serializable
 data object NowPlayingRoute
 
 @Serializable

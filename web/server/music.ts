@@ -22,7 +22,7 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 
 export class MusicError extends Error {}
 
-export async function music(endpoint: 'search' | 'next', body: Obj): Promise<Obj> {
+export async function music(endpoint: 'search' | 'next' | 'browse', body: Obj): Promise<Obj> {
   const response = await fetch(`${BASE_URL}/${endpoint}?prettyPrint=false`, {
     method: 'POST',
     headers: {
@@ -155,4 +155,77 @@ export function parseMusicTracks(root: Obj): Track[] {
   }
   visit(root, 0)
   return out
+}
+
+/** YouTube Music's search, artists only. */
+const MUSIC_ARTISTS_PARAMS = 'EgWKAQIgAWoKEAkQBRAKEAMQBA=='
+const PHOTO_SIZE = 800
+
+const looseName = (name: string) => name.toLowerCase().normalize('NFKC').replace(/\s*-\s*topic$/, '').replace(/[^\p{L}\p{N}]+/gu, '')
+
+/** Every thumbnail url under a node, in document order. */
+function thumbnailUrls(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) node.forEach((child) => thumbnailUrls(child, found))
+  else if (isObj(node)) {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'thumbnails' && Array.isArray(value)) {
+        const last = value[value.length - 1]
+        if (isObj(last) && typeof last.url === 'string') found.push(last.url)
+      } else thumbnailUrls(value, found)
+    }
+  }
+  return found
+}
+
+/**
+ * The photo on an artist's YouTube Music page, the one the YouTube Music app shows: a wide banner
+ * that Google crops to a square around the face when asked for one (`-p`), or the square portrait
+ * of a page without a banner. Null for a channel that is not an artist page.
+ */
+async function artistPagePhoto(id: string): Promise<{ name: string | null; photoUrl: string | null }> {
+  const raw = await music('browse', { browseId: id })
+  const header = isObj(raw.header) ? raw.header : null
+  if (!header) return { name: null, photoUrl: null }
+  const renderer = Object.values(header).find(isObj)
+  const name = renderer ? runsOf(renderer.title).map((run) => run.text ?? '').join('') || null : null
+  const url = thumbnailUrls(header).find((u) => /^https:\/\/(yt3|lh3)\.googleusercontent\.com\//.test(u))
+  if (!url) return { name, photoUrl: null }
+  return { name, photoUrl: `${url.replace(/=[^/=]*$/, '')}=w${PHOTO_SIZE}-h${PHOTO_SIZE}-p-l90-rj` }
+}
+
+/** The artist page whose name is this name, from YouTube Music's artist search. */
+async function findArtistPage(name: string): Promise<string | null> {
+  const raw = await music('search', { query: name, params: MUSIC_ARTISTS_PARAMS })
+  const wanted = looseName(name)
+  let match: string | null = null
+  const visit = (node: unknown) => {
+    if (match) return
+    if (Array.isArray(node)) return node.forEach(visit)
+    if (!isObj(node)) return
+    const item = node.musicResponsiveListItemRenderer
+    if (isObj(item)) {
+      const columns = Array.isArray(item.flexColumns) ? item.flexColumns : []
+      const first = columns[0]
+      const title = isObj(first) && isObj(first.musicResponsiveListItemFlexColumnRenderer) ? runsOf(first.musicResponsiveListItemFlexColumnRenderer.text).map((r) => r.text ?? '').join('') : ''
+      const id = isObj(item.navigationEndpoint) && isObj(item.navigationEndpoint.browseEndpoint) ? item.navigationEndpoint.browseEndpoint.browseId : null
+      if (typeof id === 'string' && /^UC[\w-]{22}$/.test(id) && looseName(title) === wanted) match = id
+      return
+    }
+    Object.values(node).forEach(visit)
+  }
+  visit(raw)
+  return match
+}
+
+/** An artist's photo by artist page id, or by name when the song carried no artist page. */
+export async function artistPhoto(id: string | null, name: string | null): Promise<{ id: string | null; photoUrl: string | null }> {
+  if (id) {
+    const page = await artistPagePhoto(id).catch(() => null)
+    if (page?.photoUrl) return { id, photoUrl: page.photoUrl }
+  }
+  if (!name) return { id, photoUrl: null }
+  const found = await findArtistPage(name)
+  if (!found) return { id: null, photoUrl: null }
+  const page = await artistPagePhoto(found)
+  return { id: found, photoUrl: page.photoUrl }
 }

@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon.tsx'
 import { Mosaic, newPlaylist } from '../components/Chrome.tsx'
 import { TrackList } from '../components/TrackRow.tsx'
 import { api } from '../lib/api.ts'
+import { artistPhoto } from '../lib/artistPhoto.ts'
 import { art } from '../lib/format.ts'
 import type { RemoteCollection, Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
@@ -79,6 +80,17 @@ export function RemoteCollectionPage({ type }: { type: 'playlist' | 'channel' })
   const [data, setData] = useState<RemoteCollection | null>(null)
   const [error, setError] = useState(false)
   const [more, setMore] = useState(false)
+  const [photo, setPhoto] = useState<{ id: string; url: string | null } | null>(null)
+
+  // An artist's channel shows the photo from their YouTube Music page, not the small avatar.
+  useEffect(() => {
+    if (type !== 'channel' || !data?.title) return
+    let live = true
+    artistPhoto(data.title, id).then((url) => live && setPhoto({ id, url }))
+    return () => {
+      live = false
+    }
+  }, [type, id, data?.title])
 
   useEffect(() => {
     setData(null)
@@ -108,7 +120,7 @@ export function RemoteCollectionPage({ type }: { type: 'playlist' | 'channel' })
       <CollectionHeader
         kind={type === 'playlist' ? 'YouTube playlist' : 'Channel'}
         title={title}
-        image={data.thumbnailUrl ?? art(data.tracks[0]?.thumbnailUrl)}
+        image={(photo?.id === id ? photo.url : null) ?? data.thumbnailUrl ?? art(data.tracks[0]?.thumbnailUrl)}
         detail={`${data.tracks.length}${data.continuation ? '+' : ''} songs`}
         tracks={data.tracks}
         round={type === 'channel'}

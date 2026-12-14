@@ -61,3 +61,32 @@ fill the screen and fade into the black.
   `askConfirm` on a native `<dialog>`, which traps focus and closes on Escape.
 - Motion is limited to feedback: press scale, hover fades, a slow zoom of a card's picture on hover,
   the Now playing slide, and the equaliser. All of it respects prefers-reduced-motion.
+
+## Wrapped
+- **Web (`/wrapped`):** one page. Period tabs, previous and next arrows, then the minutes over the
+  top song's glow, the top artists, the top songs, listening by hour, and a few extra stats.
+- **Phone:** a story, one full-screen card at a time. Each card has its own flat field of colour:
+  black, lime #C6F24E, blue #2347F0, pink #FF5CA8 and orange #FF6A1F, with ink #0B0B0B or paper
+  #F7F7F2. Text is the system sans at its black weight, tracked −0.04em.
+  - Cards advance after 7s, a held finger pauses, and a tap on the left third goes back. The
+    intro and the last card wait for a tap.
+  - Motion:
+    - Each card slides in a quarter-width with a fade and a 0.94 scale-in.
+    - Lines rise 36dp in a stagger.
+    - Numbers count up.
+    - The top artist's photo springs in, damping 0.55.
+    - Song rows tilt in.
+    - The hour bars grow on springs, 28ms apart.
+    - The intro's record turns.
+    - The minutes card has a live equaliser.
+    - Every duration follows Android's animation scale. At 0, everything sits still.
+  - Status and navigation icons turn dark over the light cards.
+- **The kept card:** lime, 9:16, laid out in units of the card's width. It shows the top artist's
+  photo, the minutes, and the top five artists and songs. It saves to Pictures/HakaiMusic or goes
+  to the share sheet, rendered in software so the photos come along.
+- **Artist photos** come from the artist's YouTube Music page: the header banner, which Google crops
+  to a square around the face when asked (`=w800-h800-p`). A song without an artist page is looked
+  up by name, exact matches only. Without a photo, the artist's top song cover stands in. Channel
+  pages on the web use the same photo.
+- One artist page credited under two names ("Tulus", "Muhammad Tulus") counts as one artist, shown
+  by the name it is credited under most.

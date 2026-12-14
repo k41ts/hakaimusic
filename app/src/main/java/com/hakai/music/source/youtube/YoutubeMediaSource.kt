@@ -167,6 +167,27 @@ class YoutubeMediaSource @Inject constructor(
      * YouTube Music's "start radio" for one song (`RDAMVM<id>`): it leans on the song's artist and
      * carries album art. Too short an answer is treated as none.
      */
+    override suspend fun artistPhoto(channelId: String?, name: String): String? {
+        val pageId = channelId?.takeIf { MusicParser.CHANNEL_ID.matches(it) }
+        if (pageId != null) {
+            val photo = runCatching { MusicParser.artistPhoto(artistPage(pageId)) }.getOrNull()
+            if (photo != null) return photo
+        }
+        val found = MusicParser.artistPageNamed(
+            client.music(
+                "search",
+                buildJsonObject {
+                    put("query", name)
+                    put("params", MusicParser.ARTISTS_PARAMS)
+                },
+            ),
+            name,
+        ) ?: return null
+        return MusicParser.artistPhoto(artistPage(found))
+    }
+
+    private suspend fun artistPage(id: String) = client.music("browse", buildJsonObject { put("browseId", id) })
+
     private suspend fun musicRadio(id: String): SearchPage? = try {
         val response = client.music(
             "next",

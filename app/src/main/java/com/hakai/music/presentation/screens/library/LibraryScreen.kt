@@ -1,6 +1,9 @@
 package com.hakai.music.presentation.screens.library
 
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +53,7 @@ fun LibraryScreen(
     contentPadding: PaddingValues,
     onPlay: (List<Track>, Int) -> Unit,
     onPlaylistClick: (String) -> Unit,
+    onWrappedClick: () -> Unit,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val content by viewModel.content.collectAsStateWithLifecycle()
@@ -66,6 +70,8 @@ fun LibraryScreen(
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(HakaiTheme.spacing.lg),
         )
+
+        WrappedEntry(onClick = onWrappedClick)
 
         FilterChipRow(
             options = LibraryTab.entries,
@@ -186,6 +192,35 @@ fun LibraryScreen(
                 TextButton(onClick = { naming = null }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
+    }
+}
+
+/** The way into Wrapped: a lime band, the one loud thing on the Library page. */
+@Composable
+private fun WrappedEntry(onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(start = HakaiTheme.spacing.lg, end = HakaiTheme.spacing.lg, bottom = HakaiTheme.spacing.md)
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(Color(0xFFC6F24E))
+            .clickable(onClick = onClick)
+            .padding(horizontal = HakaiTheme.spacing.lg, vertical = HakaiTheme.spacing.md),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "Your Wrapped",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                color = Color(0xFF0B0B0B),
+            )
+            Text(
+                text = "Your day, week, month and year in music",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF0B0B0B).copy(alpha = 0.75f),
+            )
+        }
+        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = Color(0xFF0B0B0B))
     }
 }
 

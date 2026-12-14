@@ -130,6 +130,62 @@ object MusicParser {
         return if (SIZED_ART.containsMatchIn(url)) url.replace(SIZED_ART, "=w544-h544-l90-rj") else url
     }
 
+    /**
+     * The photo on an artist's YouTube Music page, the one the YouTube Music app shows: the page's
+     * wide banner, which Google crops to a square around the face when asked (`-p`), or the square
+     * portrait of a page without one. Null when the page has no such header.
+     */
+    fun artistPhoto(root: JsonObject): String? {
+        val header = root.obj("header") ?: return null
+        fun find(value: JsonElement?, depth: Int): String? {
+            if (depth > MAX_DEPTH) return null
+            return when (value) {
+                is JsonObject -> {
+                    val list = value["thumbnails"] as? JsonArray
+                    val url = (list?.lastOrNull() as? JsonObject)?.string("url")
+                    if (url != null && PHOTO_HOST.containsMatchIn(url)) url
+                    else value.values.firstNotNullOfOrNull { find(it, depth + 1) }
+                }
+                is JsonArray -> value.firstNotNullOfOrNull { find(it, depth + 1) }
+                else -> null
+            }
+        }
+        val url = find(header, 0) ?: return null
+        return url.replace(SIZE_SUFFIX, "") + "=w$PHOTO_SIZE-h$PHOTO_SIZE-p-l90-rj"
+    }
+
+    /** The artist page, from an artist search, whose name is [name]; loosely, ignoring case and spacing. */
+    fun artistPageNamed(root: JsonObject, name: String): String? {
+        val wanted = looseName(name)
+        var match: String? = null
+        fun visit(node: JsonElement, depth: Int) {
+            if (match != null || depth > MAX_DEPTH) return
+            when (node) {
+                is JsonArray -> node.forEach { visit(it, depth + 1) }
+                is JsonObject -> {
+                    val item = node.obj("musicResponsiveListItemRenderer")
+                    if (item == null) {
+                        node.values.forEach { visit(it, depth + 1) }
+                        return
+                    }
+                    val first = (item["flexColumns"] as? JsonArray)?.firstOrNull() as? JsonObject
+                    val title = first?.obj("musicResponsiveListItemFlexColumnRenderer")?.obj("text").runs()
+                        .joinToString("") { it.string("text").orEmpty() }
+                    val id = item.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")
+                    if (id != null && CHANNEL_ID.matches(id) && looseName(title) == wanted) match = id
+                }
+                else -> Unit
+            }
+        }
+        visit(root, 0)
+        return match
+    }
+
+    private fun looseName(name: String): String =
+        java.text.Normalizer.normalize(name.lowercase(), java.text.Normalizer.Form.NFKC)
+            .replace(TOPIC, "")
+            .filter { it.isLetterOrDigit() }
+
     private fun durationMs(label: String): Long =
         label.split(':').fold(0L) { total, part -> total * 60 + (part.toLongOrNull() ?: 0L) } * 1000L
 
@@ -140,6 +196,15 @@ object MusicParser {
 
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private val PHOTO_HOST = Regex("""^https://(yt3|lh3)\.googleusercontent\.com/""")
+    private val SIZE_SUFFIX = Regex("""=[^/=]*$""")
+    private val TOPIC = Regex("""\s*-\s*topic$""")
+    val CHANNEL_ID = Regex("""^UC[A-Za-z0-9_-]{22}$""")
+    private const val PHOTO_SIZE = 800
+
+    /** YouTube Music's search, artists only. */
+    const val ARTISTS_PARAMS = "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
 
     private const val MAX_DEPTH = 40
     private const val THUMB_DEPTH = 8

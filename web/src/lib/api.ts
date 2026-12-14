@@ -16,6 +16,7 @@ export const api = {
     get<{ tracks: Track[]; continuation: string | null }>({ op: 'related', id }, signal),
   playlist: (id: string, continuation?: string | null) =>
     get<RemoteCollection>({ op: 'playlist', id, continuation }),
+  artist: (id: string | null, name: string) => get<{ id: string | null; photoUrl: string | null }>({ op: 'artist', id, name }),
   channel: (id: string, continuation?: string | null) =>
     get<RemoteCollection>({ op: 'channel', id, continuation }),
 }

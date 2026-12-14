@@ -45,6 +45,7 @@ import com.hakai.music.presentation.navigation.ChannelRoute
 import com.hakai.music.presentation.navigation.DownloadsRoute
 import com.hakai.music.presentation.navigation.HomeRoute
 import com.hakai.music.presentation.navigation.LibraryRoute
+import com.hakai.music.presentation.navigation.WrappedRoute
 import com.hakai.music.presentation.navigation.NowPlayingRoute
 import com.hakai.music.presentation.navigation.PlaylistRoute
 import com.hakai.music.presentation.navigation.QueueRoute
@@ -56,6 +57,7 @@ import com.hakai.music.presentation.screens.channel.ChannelScreen
 import com.hakai.music.presentation.screens.downloads.DownloadsScreen
 import com.hakai.music.presentation.screens.home.HomeScreen
 import com.hakai.music.presentation.screens.library.LibraryScreen
+import com.hakai.music.presentation.screens.wrapped.WrappedScreen
 import com.hakai.music.presentation.screens.player.NowPlayingScreen
 import com.hakai.music.presentation.screens.playlist.PlaylistScreen
 import com.hakai.music.presentation.screens.queue.QueueScreen
@@ -97,13 +99,15 @@ fun HakaiApp(
     val isFullPlayerRoute = currentDestination?.hierarchy?.any { node ->
         node.hasRoute(NowPlayingRoute::class) || node.hasRoute(QueueRoute::class)
     } == true
+    // Wrapped is a full-screen story; the strip would sit on top of it.
+    val isWrappedRoute = currentDestination?.hierarchy?.any { it.hasRoute(WrappedRoute::class) } == true
 
     /**
      * Driven by the session, not by whichever screen happened to start playback — which is what
      * lets the strip survive moving between tabs and appear for a track started from a playlist or
      * a search result just as it does for one started from Home.
      */
-    val showMiniPlayer = hasTrack && !isFullPlayerRoute
+    val showMiniPlayer = hasTrack && !isFullPlayerRoute && !isWrappedRoute
 
     // Durations follow the device's own animation scale, so "Remove animations" in Android's
     // accessibility settings takes the shell's movement with it. See rememberMotionScale.
@@ -179,6 +183,14 @@ fun HakaiApp(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                             onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = true)) },
+                            onWrappedClick = { navController.navigate(WrappedRoute) },
+                        )
+                    }
+
+                    composable<WrappedRoute> {
+                        WrappedScreen(
+                            onClose = navController::popBackStack,
+                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         )
                     }
 

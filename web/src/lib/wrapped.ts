@@ -88,6 +88,9 @@ export function artistOf(track: Track): string {
 }
 
 const artistKey = (name: string) => name.toLowerCase().normalize('NFKC')
+/** An artist is their artist page when the song names one, else their name. */
+const artistKeyOf = (track: Track, name: string) =>
+  track.channelId && /^UC[\w-]{22}$/.test(track.channelId) ? `id:${track.channelId}` : artistKey(name)
 const dayOf = (time: number) => {
   const d = new Date(time)
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -103,7 +106,7 @@ export function wrap(events: WrappedEvent[], period: Period, now: number, offset
   const inRange = events.filter((e) => e.track && e.startedAt >= start && e.startedAt < end)
 
   const songs = new Map<string, TopSong>()
-  const artists = new Map<string, { name: string; plays: number; minutes: number; songs: Map<string, TopSong> }>()
+  const artists = new Map<string, { name: string; names: Map<string, number>; plays: number; minutes: number; songs: Map<string, TopSong> }>()
   const byHour = new Array<number>(24).fill(0)
   const byDay = new Map<number, number>()
   let totalMs = 0
@@ -127,8 +130,11 @@ export function wrap(events: WrappedEvent[], period: Period, now: number, offset
     songs.set(songKey, song)
 
     const name = artistOf(track)
-    const key = artistKey(name)
-    const artist = artists.get(key) ?? { name, plays: 0, minutes: 0, songs: new Map() }
+    const key = artistKeyOf(track, name)
+    const artist = artists.get(key) ?? { name, names: new Map<string, number>(), plays: 0, minutes: 0, songs: new Map() }
+    artist.names.set(name, (artist.names.get(name) ?? 0) + 1)
+    // One artist page can be credited as "Tulus" and as "Muhammad Tulus"; the commoner wins.
+    artist.name = [...artist.names.entries()].sort((a, b) => b[1] - a[1])[0][0]
     artist.plays += counted
     artist.minutes += minutes
     artist.songs.set(songKey, song)
@@ -154,7 +160,7 @@ export function wrap(events: WrappedEvent[], period: Period, now: number, offset
   }
 
   const heardBefore = new Set(
-    events.filter((e) => e.track && e.startedAt < start).map((e) => artistKey(artistOf(e.track!))),
+    events.filter((e) => e.track && e.startedAt < start).map((e) => artistKeyOf(e.track!, artistOf(e.track!))),
   )
   const hasEarlier = events.some((e) => e.startedAt < start)
   const newArtists = hasEarlier

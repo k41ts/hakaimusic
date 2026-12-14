@@ -50,6 +50,23 @@ class DefaultCatalogRepository @Inject constructor(
     override suspend fun getRelated(id: String, continuation: String?): SearchPage =
         call { mediaSource.getRelated(id, continuation) }
 
+    private val artistPhotos = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A photo is a nicety: a failure is no photo, never an error, and a found one is kept. */
+    override suspend fun artistPhoto(channelId: String?, name: String): String? {
+        val key = channelId ?: "name:${name.lowercase()}"
+        artistPhotos[key]?.let { return it }
+        val found = try {
+            withContext(ioDispatcher) { mediaSource.artistPhoto(channelId, name) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
+        if (found != null) artistPhotos[key] = found
+        return found
+    }
+
     /**
      * Every failure that leaves this repository is an [AppException], so callers map one type
      * instead of guessing what the source layer might throw.

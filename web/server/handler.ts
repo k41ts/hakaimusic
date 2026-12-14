@@ -3,7 +3,7 @@
  * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
  */
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
-import { MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
+import { artistPhoto, MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
@@ -109,6 +109,13 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
         continuation: findContinuation(raw),
       }
       return { body: collection, maxAge: 1800 }
+    }
+    case 'artist': {
+      const id = param(url, 'id', 40)
+      if (id && !CHANNEL_ID.test(id)) throw new BadRequest('bad id')
+      const name = param(url, 'name', 200)
+      if (!id && !name) throw new BadRequest('id or name required')
+      return { body: await artistPhoto(id, name), maxAge: 86_400 }
     }
     case 'channel': {
       const id = required(url, 'id', CHANNEL_ID)

@@ -84,12 +84,30 @@ object Wrapped {
         return name.split(CREDIT_SPLIT).first().trim().ifEmpty { name }
     }
 
+    /**
+     * The same song uploaded twice is one song. A YouTube Music track keeps its artist in its own
+     * field rather than in the title, so its identity has no artist yet; the credited one fills it.
+     */
+    private fun songKey(track: Track, artist: String): String {
+        val id = TrackMetadata.of(track).normalizedTrackId
+        return if (id.startsWith("?::")) artist.lowercase().trim() + id.removePrefix("?") else id
+    }
+
+    /** An artist is their artist page when the song names one, else their name. */
+    private fun artistKey(track: Track, name: String): String =
+        track.channelId?.takeIf { ARTIST_PAGE.matches(it) }?.let { "id:$it" } ?: name.lowercase()
+
+    private val ARTIST_PAGE = Regex("""^UC[A-Za-z0-9_-]{22}$""")
+
     private class Tally(val track: Track) {
         var plays = 0
         var minutes = 0.0
     }
 
-    private class ArtistTally(val name: String) {
+    private class ArtistTally(first: String) {
+        /** One artist page can be credited as "Tulus" and as "Muhammad Tulus"; the commoner wins. */
+        val names = LinkedHashMap<String, Int>().apply { put(first, 0) }
+        val name: String get() = names.maxBy { it.value }.key
         var plays = 0
         var minutes = 0.0
         val songs = LinkedHashMap<String, Tally>()
@@ -127,14 +145,14 @@ object Wrapped {
             byHour[at.hour] += minutes
             byDay.merge(at.toLocalDate(), minutes, Double::plus)
 
-            // The same song uploaded twice is one song.
-            val key = TrackMetadata.of(record.track).normalizedTrackId
+            val name = artistOf(record.track)
+            val key = songKey(record.track, name)
             val song = songs.getOrPut(key) { Tally(record.track) }
             song.plays += counted
             song.minutes += minutes
 
-            val name = artistOf(record.track)
-            val artist = artists.getOrPut(name.lowercase()) { ArtistTally(name) }
+            val artist = artists.getOrPut(artistKey(record.track, name)) { ArtistTally(name) }
+            artist.names.merge(name, 1, Int::plus)
             artist.plays += counted
             artist.minutes += minutes
             artist.songs[key] = song
@@ -159,7 +177,7 @@ object Wrapped {
         }
 
         val earlier = log.filter { it.event.startedAtMillis < range.start }
-        val heardBefore = earlier.map { artistOf(it.track).lowercase() }.toSet()
+        val heardBefore = earlier.map { artistKey(it.track, artistOf(it.track)) }.toSet()
         val hasEarlier = earlier.isNotEmpty()
         val previousMs = log.filter { it.event.startedAtMillis in previous.start until previous.end }
             .sumOf { it.event.playDurationMs }

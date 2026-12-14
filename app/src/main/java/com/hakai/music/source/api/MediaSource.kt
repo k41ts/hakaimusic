@@ -27,5 +27,8 @@ interface MediaSource {
 
     suspend fun getChannel(id: String, continuation: String? = null): Channel?
 
+    /** The artist's photo, by artist page or else by name; null when there is none to show. */
+    suspend fun artistPhoto(channelId: String?, name: String): String? = null
+
     suspend fun getRelated(id: String, continuation: String? = null): SearchPage
 }

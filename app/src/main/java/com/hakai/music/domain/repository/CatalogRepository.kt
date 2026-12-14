@@ -23,4 +23,7 @@ interface CatalogRepository {
     suspend fun getChannel(id: String, continuation: String?): Channel?
 
     suspend fun getRelated(id: String, continuation: String?): SearchPage
+
+    /** The artist's own photo, as YouTube Music shows it; null when there is none or it failed. */
+    suspend fun artistPhoto(channelId: String?, name: String): String? = null
 }
