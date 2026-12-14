@@ -26,6 +26,17 @@ val keystoreProperties = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+/**
+ * The version is the number of commits on the branch, so every published build is newer than the
+ * one before it without anyone remembering to bump a number. The in-app updater compares this
+ * code with the one in the newest GitHub release's tag (`v1.0.<code>`), and Android refuses to
+ * install a lower code over a higher one, so it has to only ever go up.
+ */
+val commitCount: Int = providers.exec {
+    commandLine("git", "rev-list", "--count", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim().toIntOrNull() ?: 1
+
 android {
     namespace = "com.hakai.music"
     compileSdk = 37
@@ -35,8 +46,8 @@ android {
         applicationId = "com.hakai.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = commitCount
+        versionName = "1.0.$commitCount"
 
         testInstrumentationRunner = "com.hakai.music.HakaiTestRunner"
     }
@@ -73,6 +84,8 @@ android {
 
     defaultConfig {
         buildConfigField("boolean", "FIREBASE_CONFIGURED", firebaseConfig.exists().toString())
+        // Where the in-app updater looks for new builds.
+        buildConfigField("String", "UPDATE_REPO", "\"k41ts/hakaimusic\"")
     }
 
     packaging {

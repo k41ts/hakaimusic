@@ -30,6 +30,7 @@ import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.theme.HakaiTheme
 import com.hakai.music.presentation.theme.HakaiThemeStyle
 import com.hakai.music.presentation.theme.ThemeMode
+import com.hakai.music.presentation.update.AppUpdateSection
 
 @Composable
 fun SettingsScreen(
@@ -97,6 +98,10 @@ fun SettingsScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             RecommendationDebugSection()
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+        AppUpdateSection()
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 

@@ -19,6 +19,7 @@ enum class LogArea(val tag: String) {
     DATABASE("[DATABASE]"),
     CONFIG("[CONFIG]"),
     CLOUD("[CLOUD]"),
+    UPDATE("[UPDATE]"),
 }
 
 object HakaiLog {

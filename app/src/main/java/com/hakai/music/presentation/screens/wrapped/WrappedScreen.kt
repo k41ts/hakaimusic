@@ -181,7 +181,7 @@ fun WrappedScreen(
     val ground by animateColorAsState(slide.ground, tween(scaledDuration(500, motion)), label = "ground")
     val ink by animateColorAsState(slide.ink, tween(scaledDuration(500, motion)), label = "ink")
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ground)

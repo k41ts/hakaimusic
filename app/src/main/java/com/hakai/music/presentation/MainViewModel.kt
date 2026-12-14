@@ -8,6 +8,7 @@ import com.hakai.music.core.config.UserPreferences
 import com.hakai.music.core.config.UserSettings
 import com.hakai.music.data.repository.QueueAutoExtender
 import com.hakai.music.data.sync.CloudSyncScheduler
+import com.hakai.music.data.update.AppUpdater
 import com.hakai.music.domain.repository.AuthRepository
 import com.hakai.music.domain.repository.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,6 +25,7 @@ class MainViewModel @Inject constructor(
     downloadRepository: DownloadRepository,
     private val authRepository: AuthRepository,
     private val syncScheduler: CloudSyncScheduler,
+    private val appUpdater: AppUpdater,
     queueAutoExtender: QueueAutoExtender,
 ) : ViewModel() {
 
@@ -49,6 +51,9 @@ class MainViewModel @Inject constructor(
      * for it, quick app switches share one pass, and signed out it does nothing at all.
      */
     fun onForeground() {
+        // Looks for a new version (at most every few hours), or finishes an install the user left
+        // to allow installs from this app.
+        appUpdater.onForeground()
         if (authRepository.account.value == null) return
         val now = SystemClock.elapsedRealtime()
         if (lastForegroundSyncAt != 0L && now - lastForegroundSyncAt < FOREGROUND_SYNC_GAP_MS) return

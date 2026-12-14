@@ -64,6 +64,7 @@ import com.hakai.music.presentation.screens.queue.QueueScreen
 import com.hakai.music.presentation.screens.search.SearchResultsScreen
 import com.hakai.music.presentation.screens.search.SearchScreen
 import com.hakai.music.presentation.screens.settings.SettingsScreen
+import com.hakai.music.presentation.update.AppUpdateDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import com.hakai.music.presentation.theme.HakaiTheme
 import com.hakai.music.presentation.theme.LocalPlayingAccent
@@ -246,6 +247,9 @@ fun HakaiApp(
                     }
                 }
             }
+
+            // Over every screen: a new version found on launch or from Settings.
+            AppUpdateDialog()
 
             // The chrome lives outside the NavHost, so navigation flips its visibility the instant
             // back is pressed — while the full player is still on screen sliding away. Delaying its

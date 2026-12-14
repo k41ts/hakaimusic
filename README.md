@@ -30,6 +30,22 @@ Release builds are unsigned until `keystore.properties` exists at the repo root 
 cd E:/coding/personal/HakaiMusic && ./gradlew :app:installDebug && adb shell am start -n com.hakai.music.debug/com.hakai.music.MainActivity
 ```
 
+## Publishing an update
+
+Installed apps update themselves from GitHub Releases: they look for a newer release when they
+open (at most every six hours) and from Settings > App updates, download the APK, check its
+SHA-256, and hand it to Android's installer.
+
+```bash
+scripts/release.sh --dry-run   # build and show the release notes
+scripts/release.sh             # publish v1.0.<commit count> with the debug APK
+```
+
+The version code is the commit count, so commit and push before releasing. The APK is signed with
+this computer's debug key (`~/.android/debug.keystore`), the key the installed apps were signed
+with; Android only installs an update signed with the same key. Keep a copy of that keystore: if it
+is lost, installed apps can no longer be updated and have to be reinstalled.
+
 ## Architecture
 
 ```
