@@ -40,23 +40,25 @@ class LrcLibProvider @Inject constructor(
      * A failure here is not an error worth surfacing: the track simply has no lyrics as far as the
      * user is concerned, and a lyrics panel is not worth an error state that interrupts playback.
      */
-    override suspend fun search(query: LyricsQuery): List<LyricsCandidate> =
+    override suspend fun search(query: LyricsQuery): List<LyricsCandidate>? =
         withContext(ioDispatcher) {
             runCatching { fetch(query) }
                 .onFailure { failure ->
                     HakaiLog.warn(LogArea.SEARCH, "lrclib lookup failed", failure)
                 }
-                .getOrDefault(emptyList())
+                .getOrNull()
         }
 
-    private fun fetch(query: LyricsQuery): List<LyricsCandidate> {
+    private fun fetch(query: LyricsQuery): List<LyricsCandidate>? {
         val request = Request.Builder()
             .url(searchUrl(query))
             // The service asks clients to identify themselves so it can tell traffic apart.
             .header("User-Agent", USER_AGENT)
             .build()
         return okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return emptyList()
+            // A 404 is "nothing found"; anything else from the server is a failure to ask.
+            if (response.code == 404) return emptyList()
+            if (!response.isSuccessful) return null
             json.decodeFromString<List<Record>>(response.body.string()).mapNotNull { it.toCandidate() }
         }
     }
@@ -84,8 +86,6 @@ class LrcLibProvider @Inject constructor(
         @SerialName("syncedLyrics") val syncedLyrics: String? = null,
     ) {
         fun toCandidate(): LyricsCandidate? {
-            // An instrumental has no lyrics by definition; the record exists to say so.
-            if (instrumental) return null
             val title = trackName?.takeIf { it.isNotBlank() } ?: return null
             return LyricsCandidate(
                 source = NAME,
@@ -95,6 +95,9 @@ class LrcLibProvider @Inject constructor(
                 durationMs = durationSeconds?.takeIf { it > 0 }?.times(1000)?.toLong(),
                 plain = plainLyrics,
                 synced = syncedLyrics,
+                // Kept, not dropped: it is the evidence that a same-titled sheet is for another
+                // recording.
+                instrumental = instrumental,
             )
         }
     }

@@ -15,5 +15,9 @@ interface LyricsProvider {
     /** A short name, shown in the UI so a wrong sheet can be attributed rather than guessed at. */
     val name: String
 
-    suspend fun search(query: LyricsQuery): List<LyricsCandidate>
+    /**
+     * @return what the provider offered, possibly nothing; or null when it could not be asked at
+     *   all (no connection, a timeout, a server error). Null is not remembered as "no lyrics".
+     */
+    suspend fun search(query: LyricsQuery): List<LyricsCandidate>?
 }

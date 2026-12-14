@@ -22,4 +22,11 @@ interface RecommendationFeedbackRepository {
 
     /** Undo. The track becomes eligible again on the next ranking pass. */
     suspend fun undo(feedbackId: String)
+
+    /**
+     * Forgets everything the recommendations learned: the listening log and every "Not
+     * interested". Playlists, liked songs and downloads stay. The moment is remembered so the next
+     * cloud sync carries the reset to the account, and from there to the web app.
+     */
+    suspend fun resetTaste()
 }

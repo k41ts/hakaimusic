@@ -7,7 +7,9 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import com.hakai.music.playback.NetworkRecovery
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.hakai.music.playback.engines.GiveUpOnRejectedStreamPolicy
 import androidx.media3.session.CommandButton
@@ -60,6 +62,7 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var focusController: PlaybackFocusController? = null
     private var volumeController: VolumeController? = null
+    private var networkRecovery: NetworkRecovery? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -79,6 +82,20 @@ class PlaybackService : MediaLibraryService() {
                 // pauses for any app that takes focus, including another app's video, and it only
                 // ever covers this player rather than the WebView engine as well.
                 /* handleAudioFocus = */ false,
+            )
+            // Audio is small, so hold far more of it than the video-sized defaults: most songs end
+            // up wholly in memory within seconds, and a dropped connection mid-song goes unheard.
+            // Once a song is fully loaded the player starts loading the next one too.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        MIN_BUFFER_MS,
+                        MAX_BUFFER_MS,
+                        BUFFER_FOR_PLAYBACK_MS,
+                        BUFFER_AFTER_REBUFFER_MS,
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -132,6 +149,7 @@ class PlaybackService : MediaLibraryService() {
         session.setMediaButtonPreferences(mediaButtonPreferences(session.player))
         exoPlayer.addListener(MediaButtonListener(session))
 
+        networkRecovery = NetworkRecovery(this, exoPlayer, mainLooper)
         exoPlayer.addListener(TraceListener(exoPlayer))
         HakaiLog.info(LogArea.PLAYER) { "playback service created" }
     }
@@ -152,6 +170,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        networkRecovery?.release()
+        networkRecovery = null
         focusController?.release()
         focusController = null
         volumeController?.release()
@@ -286,6 +306,10 @@ private const val PLAYBACK_CHANNEL_ID = "hakai.playback"
 
 /** Sonora uses the same three seconds, and so does most of the field; it reads as natural. */
 private const val MAX_SEEK_TO_PREVIOUS_MS = 3_000L
+private const val MIN_BUFFER_MS = 60_000
+private const val MAX_BUFFER_MS = 360_000
+private const val BUFFER_FOR_PLAYBACK_MS = 1_500
+private const val BUFFER_AFTER_REBUFFER_MS = 4_000
 
 private fun nextRepeatMode(current: Int): Int = when (current) {
     Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL

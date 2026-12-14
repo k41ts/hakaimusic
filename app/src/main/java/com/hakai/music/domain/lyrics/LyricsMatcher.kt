@@ -22,6 +22,8 @@ data class LyricsCandidate(
     val durationMs: Long?,
     val plain: String?,
     val synced: String?,
+    /** The provider's own record that this recording has no words. */
+    val instrumental: Boolean = false,
 )
 
 /**
@@ -78,14 +80,22 @@ object LyricsMatcher {
      * @return the best usable sheet, or null when nothing offered was good enough. Returning null
      *   is a real outcome, not a failure: most of the catalogue has no lyrics anywhere.
      */
-    fun best(query: LyricsQuery, candidates: List<LyricsCandidate>): Lyrics? =
-        candidates
-            .filter { plausible(query, it) && identifies(query, it) }
+    fun best(query: LyricsQuery, candidates: List<LyricsCandidate>): Lyrics? {
+        // A provider saying this very recording is an instrumental outranks any sheet sharing its
+        // title: the sheets are for the sung original.
+        if (candidates.any { it.instrumental && isThisRecording(query, it) }) return null
+        return candidates
+            .filter { !it.instrumental && plausible(query, it) && identifies(query, it) }
             .map { candidate -> candidate to score(query, candidate) }
             .filter { (_, score) -> score > 0 }
             .maxByOrNull { (_, score) -> score }
             ?.first
             ?.toLyrics(query.trackId)
+    }
+
+    private fun isThisRecording(query: LyricsQuery, candidate: LyricsCandidate): Boolean =
+        alike(query.title, candidate.title) &&
+            (artistsOverlap(query.artist, candidate.artist) || durationsAgree(query, candidate))
 
     private fun plausible(query: LyricsQuery, candidate: LyricsCandidate): Boolean {
         if (candidate.synced.isNullOrBlank() && candidate.plain.isNullOrBlank()) return false

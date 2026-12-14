@@ -35,4 +35,14 @@ class GiveUpOnRejectedStreamPolicy : DefaultLoadErrorHandlingPolicy() {
             else -> super.getRetryDelayMsFor(info)
         }
     }
+
+    /**
+     * A shaky connection gets more patience than the default three tries before the player gives
+     * up; with the backing-off delay this rides out roughly half a minute of dropouts.
+     */
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = NETWORK_RETRIES
+
+    private companion object {
+        const val NETWORK_RETRIES = 8
+    }
 }

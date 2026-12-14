@@ -3,6 +3,7 @@ package com.hakai.music.data.cloud
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Query
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -196,6 +197,11 @@ class FirestoreUserDataSource @Inject constructor(
      */
     suspend fun tasteResetAt(uid: String): Long? =
         user(uid)?.get()?.await()?.getLong(TASTE_RESET_AT)
+
+    /** Records a reset made on this device, so the web app and other phones apply it too. */
+    suspend fun writeTasteResetAt(uid: String, at: Long) {
+        user(uid)?.set(mapOf(TASTE_RESET_AT to at), SetOptions.merge())?.await()
+    }
 
     suspend fun deletions(uid: String): List<CloudDeletion> {
         val snapshot = collection(uid, DELETIONS)?.get()?.await() ?: return emptyList()

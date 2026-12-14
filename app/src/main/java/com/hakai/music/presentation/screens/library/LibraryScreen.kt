@@ -54,7 +54,9 @@ fun LibraryScreen(
 ) {
     val content by viewModel.content.collectAsStateWithLifecycle()
     val tab by viewModel.tab.collectAsStateWithLifecycle()
+    val tasteReset by viewModel.tasteReset.collectAsStateWithLifecycle()
     var naming by remember { mutableStateOf<String?>(null) }
+    var confirmingReset by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Text(
@@ -116,8 +118,10 @@ fun LibraryScreen(
                     }
 
                     LibraryTab.HISTORY -> if (content.history.isEmpty()) {
+                        item(key = "reset") { ResetTasteRow(done = tasteReset, onClick = { confirmingReset = true }) }
                         item { EmptyState(stringResource(R.string.state_nothing_here)) }
                     } else {
+                        item(key = "reset") { ResetTasteRow(done = tasteReset, onClick = { confirmingReset = true }) }
                         val tracks = content.history.map { it.track }
                         itemsIndexed(content.history, key = { _, entry -> entry.track.id }) { index, entry ->
                             TrackRow(
@@ -131,6 +135,30 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (confirmingReset) {
+        AlertDialog(
+            onDismissRequest = { confirmingReset = false },
+            title = { Text("Reset recommendations?") },
+            text = {
+                Text(
+                    "Home and radios forget what you've played and every \"Not interested\". If you're " +
+                        "signed in, the web app resets too. Playlists, liked songs, history and downloads stay.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.resetTaste()
+                        confirmingReset = false
+                    },
+                ) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingReset = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
 
     naming?.let { title ->
@@ -157,6 +185,31 @@ fun LibraryScreen(
             dismissButton = {
                 TextButton(onClick = { naming = null }) { Text(stringResource(R.string.action_cancel)) }
             },
+        )
+    }
+}
+
+@Composable
+private fun ResetTasteRow(done: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !done, onClick = onClick)
+            .padding(vertical = HakaiTheme.spacing.md),
+    ) {
+        Text(
+            text = if (done) "Recommendations reset" else "Reset recommendations",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = if (done) {
+                "Home starts fresh from the next songs you play."
+            } else {
+                "Start Home and radios over. Your playlists stay."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

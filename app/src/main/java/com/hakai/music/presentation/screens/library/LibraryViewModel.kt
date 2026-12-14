@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.hakai.music.domain.model.HistoryEntry
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.repository.CloudSyncRepository
 import com.hakai.music.domain.repository.LibraryRepository
+import com.hakai.music.domain.repository.RecommendationFeedbackRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +33,14 @@ data class LibraryContent(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    private val feedbackRepository: RecommendationFeedbackRepository,
+    private val cloudSync: CloudSyncRepository,
 ) : ViewModel() {
+
+    private val _tasteReset = MutableStateFlow(false)
+
+    /** True once a reset has run on this screen, so the row can say it is done. */
+    val tasteReset: StateFlow<Boolean> = _tasteReset.asStateFlow()
 
     private val _tab = MutableStateFlow(LibraryTab.PLAYLISTS)
     val tab: StateFlow<LibraryTab> = _tab.asStateFlow()
@@ -56,6 +65,15 @@ class LibraryViewModel @Inject constructor(
     fun createPlaylist(title: String) {
         val name = title.trim().ifEmpty { return }
         viewModelScope.launch { libraryRepository.createPlaylist(name) }
+    }
+
+    /** Wipes what recommendations learned here, then tells the account so the web app follows. */
+    fun resetTaste() {
+        viewModelScope.launch {
+            feedbackRepository.resetTaste()
+            _tasteReset.value = true
+            cloudSync.syncNow()
+        }
     }
 
     private companion object {

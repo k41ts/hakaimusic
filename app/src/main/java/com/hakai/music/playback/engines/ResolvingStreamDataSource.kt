@@ -3,6 +3,8 @@ package com.hakai.music.playback.engines
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -63,7 +65,13 @@ class ResolvingStreamDataSourceFactory(
                 "resolver threw ${throwable::class.simpleName}",
                 throwable,
             )
-            throw throwable.asIoException()
+            throw if (throwable.isConnectivityFailure()) {
+                // Reported as a network failure, not a broken stream: NetworkRecovery retries when
+                // the connection is back, instead of the player switching to the heavier WebView.
+                DataSourceException(throwable, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+            } else {
+                throwable.asIoException()
+            }
         }
         if (resolved.url.isBlank()) {
             HakaiLog.warn(LogArea.RESOLVE, "empty stream url for track")
@@ -87,5 +95,14 @@ class ResolvingStreamDataSourceFactory(
  * reported as an unexpected runtime failure, which loses the real reason and skips the engine
  * fallback that a source failure is supposed to trigger.
  */
+private fun Throwable.isConnectivityFailure(): Boolean =
+    generateSequence(this) { it.cause }.take(6).any {
+        it is java.net.UnknownHostException ||
+            it is java.net.ConnectException ||
+            it is java.net.SocketTimeoutException ||
+            it is java.net.NoRouteToHostException ||
+            (it is AppException && (it.error == AppError.NetworkUnavailable || it.error == AppError.Timeout))
+    }
+
 private fun Throwable.asIoException(): IOException =
     this as? IOException ?: IOException(this::class.simpleName ?: "resolve failed", this)

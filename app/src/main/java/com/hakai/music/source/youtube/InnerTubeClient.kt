@@ -100,6 +100,47 @@ class InnerTubeClient @Inject constructor(
         )
 
     /**
+     * The same API as YouTube Music speaks it (WEB_REMIX), for song search and song radio.
+     *
+     * A separate identity on a separate host: it needs no API key, and the version and visitor id
+     * scraped from www.youtube.com are not sent, because they belong to the WEB client.
+     */
+    suspend fun music(endpoint: String, body: JsonObject): JsonObject = withContext(ioDispatcher) {
+        val payload = buildJsonObject {
+            put(
+                "context",
+                buildJsonObject {
+                    put(
+                        "client",
+                        buildJsonObject {
+                            put("clientName", MUSIC_CLIENT_NAME)
+                            put("clientVersion", MUSIC_CLIENT_VERSION)
+                            put("hl", "en")
+                            put("gl", "ID")
+                        },
+                    )
+                },
+            )
+            body.forEach { (key, value) -> put(key, value) }
+        }
+        val request = Request.Builder()
+            .url("$MUSIC_BASE_URL/$endpoint?prettyPrint=false")
+            .post(json.encodeToString(JsonObject.serializer(), payload).toRequestBody(JSON_MEDIA_TYPE))
+            .header("X-Youtube-Client-Name", MUSIC_CLIENT_NAME_ID)
+            .header("X-Youtube-Client-Version", MUSIC_CLIENT_VERSION)
+            .header("Origin", MUSIC_ORIGIN)
+            .header("Referer", "$MUSIC_ORIGIN/")
+            .header("User-Agent", USER_AGENT)
+            .header("Content-Type", "application/json")
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            appErrorForHttpStatus(response.code)?.let { throw AppException(it) }
+            runCatching { json.parseToJsonElement(response.body.string()) as JsonObject }
+                .getOrElse { throw AppException(AppError.ResolverBroken) }
+        }
+    }
+
+    /**
      * Player response for streaming, asked for as one of the [StreamingClient] identities.
      *
      * The WEB client answers with `signatureCipher` on every format and no `url`, which leaves
@@ -313,6 +354,11 @@ class InnerTubeClient @Inject constructor(
 
     private companion object {
         const val BASE_URL = "https://www.youtube.com/youtubei/v1"
+        const val MUSIC_BASE_URL = "https://music.youtube.com/youtubei/v1"
+        const val MUSIC_ORIGIN = "https://music.youtube.com"
+        const val MUSIC_CLIENT_NAME = "WEB_REMIX"
+        const val MUSIC_CLIENT_NAME_ID = "67"
+        const val MUSIC_CLIENT_VERSION = "1.20251201.01.00"
         const val SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
         const val ORIGIN = "https://www.youtube.com"
         const val WEB_CLIENT_NAME = "WEB"

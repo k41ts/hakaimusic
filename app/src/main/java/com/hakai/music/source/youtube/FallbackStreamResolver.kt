@@ -10,6 +10,8 @@ import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
 import com.hakai.music.source.api.StreamResolver
 import java.io.IOException
+import java.net.UnknownHostException
+import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -40,9 +42,23 @@ class FallbackStreamResolver @Inject constructor(
             page.resolve(trackId, purpose)
         } catch (failure: IOException) {
             // The direct path is one HTTP call, so a transport failure is the common way it loses.
-            // It must not become a playback failure while the page path is still available.
+            // On a shaky connection one more try usually lands, and it is far cheaper than loading
+            // the watch page. With no connection at all the page cannot load either, so the failure
+            // goes up as it is and playback waits for the network.
             HakaiLog.warn(LogArea.RESOLVE, "direct resolve transport failure", failure)
             PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "direct resolve I/O failure")
-            page.resolve(trackId, purpose)
+            delay(RETRY_DELAY_MS)
+            try {
+                direct.resolve(trackId, purpose)
+            } catch (again: IOException) {
+                if (again is UnknownHostException) throw again
+                page.resolve(trackId, purpose)
+            } catch (again: AppException) {
+                page.resolve(trackId, purpose)
+            }
         }
+
+    private companion object {
+        const val RETRY_DELAY_MS = 1_200L
+    }
 }

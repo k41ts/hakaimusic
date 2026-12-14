@@ -13,6 +13,8 @@ import com.hakai.music.data.local.dao.DeletionDao
 import com.hakai.music.data.local.dao.ListeningEventDao
 import com.hakai.music.data.local.dao.NotInterestedDao
 import com.hakai.music.data.local.dao.PlaylistDao
+import com.hakai.music.data.local.dao.SettingDao
+import com.hakai.music.data.repository.RoomRecommendationFeedbackRepository
 import com.hakai.music.data.local.dao.TrackDao
 import com.hakai.music.data.local.entity.DeletionEntity
 import com.hakai.music.data.local.entity.ListeningEventEntity
@@ -60,6 +62,7 @@ class DefaultCloudSyncRepository @Inject constructor(
     private val listeningEventDao: ListeningEventDao,
     private val notInterestedDao: NotInterestedDao,
     private val deletionDao: DeletionDao,
+    private val settingDao: SettingDao,
     private val clock: Clock,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : CloudSyncRepository {
@@ -121,8 +124,13 @@ class DefaultCloudSyncRepository @Inject constructor(
         }
 
         // A recommendations reset made elsewhere: forget what this device learned before it,
-        // including anything not pushed yet, so none of it comes back on the push below.
-        val resetAt = remote.tasteResetAt(uid) ?: 0L
+        // including anything not pushed yet, so none of it comes back on the push below. A reset
+        // made here and not yet in the cloud wins when it is newer, and is written up now.
+        val remoteResetAt = remote.tasteResetAt(uid) ?: 0L
+        val localResetAt = settingDao.get(RoomRecommendationFeedbackRepository.TASTE_RESET_AT_KEY)
+            ?.toLongOrNull() ?: 0L
+        if (localResetAt > remoteResetAt) remote.writeTasteResetAt(uid, localResetAt)
+        val resetAt = maxOf(remoteResetAt, localResetAt)
         if (resetAt > 0L) {
             listeningEventDao.deleteBefore(resetAt)
             notInterestedDao.deleteBefore(resetAt)

@@ -1,7 +1,11 @@
 package com.hakai.music.data.repository
 
 import com.hakai.music.core.util.Clock
+import com.hakai.music.data.local.dao.CandidatePoolDao
+import com.hakai.music.data.local.dao.ListeningEventDao
 import com.hakai.music.data.local.dao.NotInterestedDao
+import com.hakai.music.data.local.dao.SettingDao
+import com.hakai.music.data.local.entity.SettingEntity
 import com.hakai.music.data.local.entity.DeletionEntity
 import com.hakai.music.data.local.dao.DeletionDao
 import com.hakai.music.data.local.entity.NotInterestedEntity
@@ -23,6 +27,9 @@ import kotlinx.coroutines.withContext
 class RoomRecommendationFeedbackRepository @Inject constructor(
     private val notInterestedDao: NotInterestedDao,
     private val deletionDao: DeletionDao,
+    private val listeningEventDao: ListeningEventDao,
+    private val candidatePoolDao: CandidatePoolDao,
+    private val settingDao: SettingDao,
     private val clock: Clock,
     @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : RecommendationFeedbackRepository {
@@ -31,6 +38,16 @@ class RoomRecommendationFeedbackRepository @Inject constructor(
         notInterestedDao.observeAll()
             .map { rows -> rows.map { it.toDomain() } }
             .flowOn(ioDispatcher)
+
+    override suspend fun resetTaste() = withContext(ioDispatcher) {
+        val now = clock.nowMillis()
+        // Written first: if the wipe below is interrupted, the next sync still applies the reset.
+        settingDao.put(SettingEntity(TASTE_RESET_AT_KEY, now.toString()))
+        listeningEventDao.deleteBefore(now + 1)
+        notInterestedDao.deleteAll()
+        // The stored pool was fetched for the old taste; Home rebuilds it from the fresh start.
+        candidatePoolDao.clear()
+    }
 
     override suspend fun markNotInterested(
         track: Track,
@@ -83,5 +100,8 @@ class RoomRecommendationFeedbackRepository @Inject constructor(
 
     companion object {
         const val DELETION_TYPE = "not_interested"
+
+        /** The last reset made on this device, kept until the cloud has it. Read by the sync pass. */
+        const val TASTE_RESET_AT_KEY = "taste_reset_at"
     }
 }

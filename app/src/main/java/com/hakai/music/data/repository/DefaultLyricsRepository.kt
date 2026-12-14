@@ -5,6 +5,10 @@ import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.util.Clock
 import com.hakai.music.data.local.dao.LyricsDao
+import com.hakai.music.data.local.dao.SettingDao
+import com.hakai.music.data.local.entity.SettingEntity
+import com.hakai.music.domain.lyrics.Instrumental
+import com.hakai.music.domain.lyrics.LyricsCandidate
 import com.hakai.music.data.local.entity.LyricsEntity
 import com.hakai.music.domain.lyrics.LrcParser
 import com.hakai.music.domain.lyrics.LyricsMatcher
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.first
 class DefaultLyricsRepository @Inject constructor(
     private val providers: Set<@JvmSuppressWildcards LyricsProvider>,
     private val lyricsDao: LyricsDao,
+    private val settingDao: SettingDao,
     private val preferences: UserPreferences,
     private val clock: Clock,
 ) : LyricsRepository {
@@ -38,6 +43,11 @@ class DefaultLyricsRepository @Inject constructor(
     override suspend fun lyricsFor(track: Track): Lyrics? {
         val settings = preferences.settings.first()
         if (!settings.lyricsEnabled) return null
+        upgradeCache()
+
+        // A piano or karaoke version shares the song's title, and a lyrics search answers it with
+        // the singer's words. It has none.
+        if (Instrumental.looksInstrumental(track.title, track.artist)) return null
 
         cached(track.id)?.let { cached ->
             return cached.withReadings(settings.romanizeLyrics)
@@ -50,18 +60,46 @@ class DefaultLyricsRepository @Inject constructor(
             artist = identity.displayArtist,
             durationMs = track.durationMs,
         )
-        val candidates = providers.flatMap { provider -> provider.search(query) }
-        val matched = LyricsMatcher.best(query, candidates)
+        var asked = ask(query)
+        var matched = LyricsMatcher.best(query, asked.candidates)
+        // The artist YouTube gives is often the uploading channel, which the lyrics database has
+        // never heard of. Asking by title alone finds the sheet; the matcher still checks it
+        // against the full query.
+        if (matched == null && !query.artist.isNullOrBlank()) {
+            val byTitle = ask(query.copy(artist = null))
+            asked = Asked(asked.candidates + byTitle.candidates, asked.failed && byTitle.failed)
+            matched = LyricsMatcher.best(query, asked.candidates)
+        }
         HakaiLog.info(LogArea.SEARCH) {
-            "LYRICS track=${track.id} candidates=${candidates.size} " +
+            "LYRICS track=${track.id} candidates=${asked.candidates.size} failed=${asked.failed} " +
                 "matched=${matched?.source ?: "none"} synced=${matched?.synced}"
         }
 
-        remember(track.id, matched)
+        // A lookup that never reached a provider says nothing about the song; remembering it as
+        // "no lyrics" is what kept lyrics away for a month after one bad connection.
+        if (matched != null || !asked.failed) remember(track.id, matched)
         return matched?.withReadings(settings.romanizeLyrics)
     }
 
     override suspend fun forget(trackId: String) = lyricsDao.delete(trackId)
+
+    /** Candidates pooled across providers, and whether every provider failed to answer. */
+    private data class Asked(val candidates: List<LyricsCandidate>, val failed: Boolean)
+
+    private suspend fun ask(query: LyricsQuery): Asked {
+        val answers = providers.map { provider -> provider.search(query) }
+        return Asked(answers.filterNotNull().flatten(), answers.all { it == null })
+    }
+
+    /**
+     * Older builds remembered failed lookups as misses and showed sung lyrics over piano covers.
+     * The cache is cleared once when the rules change, so those answers are asked for again.
+     */
+    private suspend fun upgradeCache() {
+        if (settingDao.get(CACHE_RULES_KEY) == CACHE_RULES) return
+        lyricsDao.deleteAll()
+        settingDao.put(SettingEntity(CACHE_RULES_KEY, CACHE_RULES))
+    }
 
     /**
      * A row with no `lines` is a remembered miss, and is honoured for a while rather than forever:
@@ -130,7 +168,10 @@ class DefaultLyricsRepository @Inject constructor(
 
     private companion object {
         const val CACHE_ENTRIES = 500
-        const val MISS_TTL_MS = 30L * 24 * 60 * 60 * 1000
+        /** A real miss is retried after this: sheets get added to the database all the time. */
+        const val MISS_TTL_MS = 3L * 24 * 60 * 60 * 1000
+        const val CACHE_RULES_KEY = "lyrics_cache_rules"
+        const val CACHE_RULES = "2"
         const val NO_SOURCE = "none"
         const val MILLIS_PER_MINUTE = 60_000L
         const val MILLIS_PER_SECOND = 1_000L

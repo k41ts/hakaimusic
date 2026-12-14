@@ -12,6 +12,11 @@ import com.hakai.music.domain.model.TrackSource
 import com.hakai.music.source.api.MediaSource
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,11 +33,63 @@ class YoutubeMediaSource @Inject constructor(
         continuation: String?,
         filter: SearchFilter,
     ): SearchPage {
-        val response = client.search(query, continuation, filter.innerTubeParams())
+        if (filter == SearchFilter.ALL || filter == SearchFilter.TRACKS) {
+            musicSearch(query, continuation, filter)?.let { return it }
+        }
+        // A YouTube Music page's token means nothing to the plain search; start that one fresh.
+        val webContinuation = continuation?.takeUnless { it.startsWith(MUSIC_TOKEN) }
+        val response = client.search(query, webContinuation, filter.innerTubeParams())
         return SearchPage(
             results = RendererParser.parseResults(response),
             continuation = RendererParser.findContinuation(response),
         )
+    }
+
+    /**
+     * Songs from YouTube Music: the real artist, duration and square album art, instead of uploads
+     * titled however the uploader liked. "All" keeps the plain search's playlists and channels
+     * after the songs. Null sends the caller to the plain search.
+     */
+    private suspend fun musicSearch(query: String, continuation: String?, filter: SearchFilter): SearchPage? {
+        if (continuation != null && !continuation.startsWith(MUSIC_TOKEN)) return null
+        return try {
+            coroutineScope {
+                val others = if (filter == SearchFilter.ALL && continuation == null) {
+                    async { runCatching { client.search(query, null, null) }.getOrNull() }
+                } else {
+                    null
+                }
+                val response = client.music(
+                    "search",
+                    buildJsonObject {
+                        if (continuation != null) {
+                            put("continuation", continuation.removePrefix(MUSIC_TOKEN))
+                        } else {
+                            put("query", query)
+                            put("params", MUSIC_SONGS_PARAMS)
+                        }
+                    },
+                )
+                val songs = MusicParser.tracks(response)
+                if (songs.isEmpty()) {
+                    others?.cancel()
+                    return@coroutineScope null
+                }
+                val extras = others?.await()
+                    ?.let(RendererParser::parseResults)
+                    ?.filterNot { it is SearchResult.TrackResult }
+                    .orEmpty()
+                SearchPage(
+                    results = songs.map(SearchResult::TrackResult) + extras,
+                    continuation = RendererParser.findContinuation(response)?.let { MUSIC_TOKEN + it },
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            HakaiLog.warn(LogArea.SEARCH, "music search failed, using the plain search", failure)
+            null
+        }
     }
 
     override suspend fun suggestions(query: String): List<String> =
@@ -83,6 +140,7 @@ class YoutubeMediaSource @Inject constructor(
     }
 
     override suspend fun getRelated(id: String, continuation: String?): SearchPage {
+        if (continuation == null) musicRadio(id)?.let { return it }
         val response = client.next(videoId = id, playlistId = null, continuation = continuation)
         val results = RendererParser.parseResults(response)
             .filterNot { it is SearchResult.TrackResult && it.track.id == id }
@@ -103,6 +161,29 @@ class YoutubeMediaSource @Inject constructor(
             results = results,
             continuation = RendererParser.findContinuation(response),
         )
+    }
+
+    /**
+     * YouTube Music's "start radio" for one song (`RDAMVM<id>`): it leans on the song's artist and
+     * carries album art. Too short an answer is treated as none.
+     */
+    private suspend fun musicRadio(id: String): SearchPage? = try {
+        val response = client.music(
+            "next",
+            buildJsonObject {
+                put("videoId", id)
+                put("playlistId", "RDAMVM$id")
+            },
+        )
+        MusicParser.tracks(response)
+            .filter { it.id != id }
+            .takeIf { it.size >= MIN_RADIO }
+            ?.let { tracks -> SearchPage(tracks.map(SearchResult::TrackResult), continuation = null) }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (failure: Exception) {
+        HakaiLog.warn(LogArea.SEARCH, "music radio failed, using related videos", failure)
+        null
     }
 
     /**
@@ -144,5 +225,12 @@ class YoutubeMediaSource @Inject constructor(
     private companion object {
         /** Channel "Videos" tab. */
         const val CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3M="
+
+        /** The "Songs" filter of YouTube Music search. */
+        const val MUSIC_SONGS_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+
+        /** Marks a continuation as YouTube Music's, so the next page goes back to the same place. */
+        const val MUSIC_TOKEN = "m:"
+        const val MIN_RADIO = 5
     }
 }

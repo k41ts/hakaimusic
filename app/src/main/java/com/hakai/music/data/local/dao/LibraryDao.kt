@@ -143,6 +143,9 @@ interface LyricsDao {
     @Query("DELETE FROM lyrics WHERE trackId = :trackId")
     suspend fun delete(trackId: String)
 
+    @Query("DELETE FROM lyrics")
+    suspend fun deleteAll()
+
     /** Keeps the cache from growing without bound on a device that browses a lot. */
     @Query(
         "DELETE FROM lyrics WHERE trackId NOT IN " +
@@ -345,6 +348,9 @@ interface NotInterestedDao {
 
     @Query("DELETE FROM not_interested WHERE createdAt < :before")
     suspend fun deleteBefore(before: Long)
+
+    @Query("DELETE FROM not_interested")
+    suspend fun deleteAll()
 
     @Query("SELECT * FROM not_interested WHERE syncedAt IS NULL")
     suspend fun unsynced(): List<NotInterestedEntity>
