@@ -77,13 +77,24 @@ pushes.
    copy has a newer `updatedAt`. Otherwise it replaces the local one whole, membership included,
    deduplicated on the way in.
 3. Listening events. Tracks are upserted first (the log is foreign-keyed to them), then the events
-   go in with `INSERT OR IGNORE` — an event already present is left alone.
+   go in with `INSERT OR IGNORE` — an event already present is left alone. The first pull reads
+   the newest 1,000; later ones read only what started since the last pull, less three days for a
+   device that uploads late. The point reached is kept per account in `settings`
+   (`cloud_events_pulled_through:{uid}`). The pulled songs are also folded into the `history`
+   table, which Recently played reads, taking the later play time and the larger play count;
+   without this, songs played on the web counted for Wrapped here but never showed in history.
 4. Feedback, minus anything this device has a tombstone for.
 
 **Push**
 
 Anything with `syncedAt IS NULL`, plus playlists whose `updatedAt` is newer than their `syncedAt`.
 Events go up in batches of 400; a pass is meant to finish, not to page forever.
+
+**When**
+
+On sign-in; each time the app comes back to the screen while signed in, at most once every two
+minutes; a minute after a song played here finishes, with songs in that minute sharing one pass; and
+every six hours. Each runs under WorkManager with a network constraint.
 
 ## Conflicts
 

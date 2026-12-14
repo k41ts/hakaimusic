@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.hakai.music.domain.repository.AuthRepository
 import com.hakai.music.domain.repository.CloudSyncRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -47,11 +48,12 @@ class CloudSyncWorker @AssistedInject constructor(
 @Singleton
 class CloudSyncScheduler @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val authRepository: AuthRepository,
 ) {
 
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
-    /** Called on sign-in and on app start while signed in. */
+    /** Called on sign-in, and each time the app comes back to the screen while signed in. */
     fun syncNow() {
         workManager.enqueueUniqueWork(
             ONE_OFF_WORK,
@@ -69,10 +71,28 @@ class CloudSyncScheduler @Inject constructor(
         )
     }
 
+    /**
+     * A sync a little later, after a song was played here, so the web and other phones see it
+     * without waiting for the next app start. Songs played in that window share one pass, because
+     * a pending request is kept rather than replaced. Signed out, there is nowhere to send them.
+     */
+    fun syncSoon() {
+        if (authRepository.account.value == null) return
+        workManager.enqueueUniqueWork(
+            SOON_WORK,
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<CloudSyncWorker>()
+                .setConstraints(networkConstraints())
+                .setInitialDelay(SOON_DELAY_SECONDS, TimeUnit.SECONDS)
+                .build(),
+        )
+    }
+
     /** Signing out stops the schedule. It deletes nothing, locally or in the cloud. */
     fun stop() {
         workManager.cancelUniqueWork(ONE_OFF_WORK)
         workManager.cancelUniqueWork(PERIODIC_WORK)
+        workManager.cancelUniqueWork(SOON_WORK)
     }
 
     private fun networkConstraints() = Constraints.Builder()
@@ -82,6 +102,8 @@ class CloudSyncScheduler @Inject constructor(
     private companion object {
         const val ONE_OFF_WORK = "hakai.cloud.sync.now"
         const val PERIODIC_WORK = "hakai.cloud.sync.periodic"
+        const val SOON_WORK = "hakai.cloud.sync.soon"
+        const val SOON_DELAY_SECONDS = 60L
         const val PERIOD_HOURS = 6L
     }
 }

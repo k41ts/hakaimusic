@@ -1,5 +1,6 @@
 package com.hakai.music.presentation
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hakai.music.core.config.ConfigProvider
@@ -21,8 +22,8 @@ class MainViewModel @Inject constructor(
     preferences: UserPreferences,
     configProvider: ConfigProvider,
     downloadRepository: DownloadRepository,
-    authRepository: AuthRepository,
-    syncScheduler: CloudSyncScheduler,
+    private val authRepository: AuthRepository,
+    private val syncScheduler: CloudSyncScheduler,
     queueAutoExtender: QueueAutoExtender,
 ) : ViewModel() {
 
@@ -37,10 +38,22 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             configProvider.loadCached()
             downloadRepository.recoverInterrupted()
-            // Catching up on what changed elsewhere is startup work like any other, and nothing on
-            // screen waits for it. Signed out, this does nothing at all.
-            if (authRepository.account.value != null) syncScheduler.syncNow()
         }
+    }
+
+    private var lastForegroundSyncAt = 0L
+
+    /**
+     * Catches up on what was played or changed elsewhere each time the app comes back to the
+     * screen, not only when its process starts, which can be days apart. Nothing on screen waits
+     * for it, quick app switches share one pass, and signed out it does nothing at all.
+     */
+    fun onForeground() {
+        if (authRepository.account.value == null) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastForegroundSyncAt != 0L && now - lastForegroundSyncAt < FOREGROUND_SYNC_GAP_MS) return
+        lastForegroundSyncAt = now
+        syncScheduler.syncNow()
     }
 
     val settings: StateFlow<UserSettings> = preferences.settings.stateIn(
@@ -51,6 +64,7 @@ class MainViewModel @Inject constructor(
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
+        const val FOREGROUND_SYNC_GAP_MS = 2 * 60_000L
         val DEFAULT_SETTINGS = UserSettings.DEFAULT
     }
 }

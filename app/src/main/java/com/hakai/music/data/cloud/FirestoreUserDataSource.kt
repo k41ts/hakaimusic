@@ -119,12 +119,17 @@ class FirestoreUserDataSource @Inject constructor(
      * The order is not cosmetic. Without it Firestore answers in document-id order, and the ids
      * are random UUIDs, so past [limit] events the pull kept an arbitrary sample of history and
      * could leave out exactly the recent listening the taste profile weighs most.
+     *
+     * With [since], only events that started at or after it: a sync after the first one reads what
+     * is new instead of paying for the same [limit] documents again.
      */
-    suspend fun listeningEvents(uid: String, limit: Long): List<CloudListeningEvent> {
-        val snapshot = collection(uid, EVENTS)
-            ?.orderBy("startedAt", Query.Direction.DESCENDING)
-            ?.limit(limit)
-            ?.get()?.await() ?: return emptyList()
+    suspend fun listeningEvents(uid: String, limit: Long, since: Long? = null): List<CloudListeningEvent> {
+        val events = collection(uid, EVENTS) ?: return emptyList()
+        val filtered = if (since != null) events.whereGreaterThanOrEqualTo("startedAt", since) else events
+        val snapshot = filtered
+            .orderBy("startedAt", Query.Direction.DESCENDING)
+            .limit(limit)
+            .get().await()
         return snapshot.documents.mapNotNull { document ->
             @Suppress("UNCHECKED_CAST")
             val track = (document.get("track") as? Map<String, Any?>)?.toCloudTrack()

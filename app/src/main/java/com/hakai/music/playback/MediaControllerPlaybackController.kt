@@ -13,6 +13,7 @@ import com.hakai.music.core.error.toAppError
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.util.Clock
+import com.hakai.music.data.sync.CloudSyncScheduler
 import com.hakai.music.di.ApplicationScope
 import com.hakai.music.di.MainDispatcher
 import com.hakai.music.domain.model.ListeningEvent
@@ -55,6 +56,7 @@ class MediaControllerPlaybackController @Inject constructor(
     @param:MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     private val libraryRepository: LibraryRepository,
     private val clock: Clock,
+    private val syncScheduler: CloudSyncScheduler,
 ) : PlaybackController {
 
     private val _state = MutableStateFlow(PlaybackState.IDLE)
@@ -329,7 +331,11 @@ class MediaControllerPlaybackController @Inject constructor(
             playDurationMs = finished.playedMs,
             completed = finished.completed,
         )
-        scope.launch { libraryRepository.recordListeningEvent(event) }
+        scope.launch {
+            libraryRepository.recordListeningEvent(event)
+            // So the web and other phones see this play soon, not at the next app start.
+            syncScheduler.syncSoon()
+        }
     }
 
     private class Listening(

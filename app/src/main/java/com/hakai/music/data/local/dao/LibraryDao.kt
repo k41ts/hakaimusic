@@ -68,6 +68,12 @@ interface HistoryDao {
     @Query("SELECT * FROM history WHERE trackId = :trackId")
     suspend fun findById(trackId: String): HistoryEntity?
 
+    @Query("SELECT * FROM history WHERE trackId IN (:trackIds)")
+    suspend fun findByIds(trackIds: List<String>): List<HistoryEntity>
+
+    @Upsert
+    suspend fun upsertAll(entries: List<HistoryEntity>)
+
     @Upsert
     suspend fun upsert(entry: HistoryEntity)
 
@@ -129,7 +135,20 @@ interface ListeningEventDao {
 
     @Query("DELETE FROM listening_events")
     suspend fun clear()
+
+    /** Per track: when it was last played and how many plays the log holds, for [ids] only. */
+    @Query(
+        "SELECT trackId, MAX(startedAt) AS lastPlayedAt, COUNT(*) AS plays FROM listening_events " +
+            "WHERE trackId IN (:ids) GROUP BY trackId",
+    )
+    suspend fun tallies(ids: List<String>): List<ListeningTally>
 }
+
+data class ListeningTally(
+    val trackId: String,
+    val lastPlayedAt: Long,
+    val plays: Int,
+)
 
 @Dao
 interface LyricsDao {

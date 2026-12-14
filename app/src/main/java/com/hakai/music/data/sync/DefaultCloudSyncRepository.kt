@@ -10,6 +10,7 @@ import com.hakai.music.data.cloud.CloudPlaylist
 import com.hakai.music.data.cloud.CloudTrack
 import com.hakai.music.data.cloud.FirestoreUserDataSource
 import com.hakai.music.data.local.dao.DeletionDao
+import com.hakai.music.data.local.dao.HistoryDao
 import com.hakai.music.data.local.dao.ListeningEventDao
 import com.hakai.music.data.local.dao.NotInterestedDao
 import com.hakai.music.data.local.dao.PlaylistDao
@@ -17,6 +18,7 @@ import com.hakai.music.data.local.dao.SettingDao
 import com.hakai.music.data.repository.RoomRecommendationFeedbackRepository
 import com.hakai.music.data.local.dao.TrackDao
 import com.hakai.music.data.local.entity.DeletionEntity
+import com.hakai.music.data.local.entity.HistoryEntity
 import com.hakai.music.data.local.entity.ListeningEventEntity
 import com.hakai.music.data.local.entity.NotInterestedEntity
 import com.hakai.music.data.local.entity.PlaylistEntity
@@ -61,6 +63,7 @@ class DefaultCloudSyncRepository @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val trackDao: TrackDao,
     private val listeningEventDao: ListeningEventDao,
+    private val historyDao: HistoryDao,
     private val notInterestedDao: NotInterestedDao,
     private val deletionDao: DeletionDao,
     private val settingDao: SettingDao,
@@ -148,22 +151,7 @@ class DefaultCloudSyncRepository @Inject constructor(
             applyPlaylist(cloud)
         }
 
-        val cloudEvents = remote.listeningEvents(uid, EVENT_PULL_LIMIT)
-        // The track has to exist before the event that points at it: the log is foreign-keyed to
-        // it, and an insert for a missing track is an error rather than a skipped row.
-        trackDao.upsertAll(cloudEvents.mapNotNull { it.track?.toEntity() })
-        listeningEventDao.insertAllIgnoring(
-            cloudEvents.map { event ->
-                ListeningEventEntity(
-                    eventId = event.eventId,
-                    trackId = event.trackId,
-                    startedAt = event.startedAt,
-                    playDurationMs = event.playDurationMs,
-                    completed = event.completed,
-                    syncedAt = clock.nowMillis(),
-                )
-            },
-        )
+        pullListening(uid)
 
         val deletedFeedback = deletionDao
             .idsOfType(FirestoreUserDataSource.TYPE_NOT_INTERESTED)
@@ -182,6 +170,47 @@ class DefaultCloudSyncRepository @Inject constructor(
                     )
                 },
         )
+    }
+
+    /**
+     * Plays made on the web or on another phone.
+     *
+     * After the first pull only what started since the last one is read, less a margin for a
+     * device that was offline and uploads its plays late. Those plays also go into this phone's
+     * history, which is a separate table from the log: without that, songs played elsewhere count
+     * for Wrapped and recommendations here but never show up under Recently played.
+     */
+    private suspend fun pullListening(uid: String) {
+        val watermarkKey = "$EVENTS_PULLED_THROUGH_KEY:$uid"
+        val pulledThrough = settingDao.get(watermarkKey)?.toLongOrNull()
+        val cloudEvents = remote.listeningEvents(
+            uid,
+            EVENT_PULL_LIMIT,
+            since = pulledThrough?.let { it - LATE_UPLOAD_MARGIN_MS },
+        )
+        if (cloudEvents.isEmpty()) return
+
+        // The track has to exist before the event that points at it: the log is foreign-keyed to
+        // it, and an insert for a missing track is an error rather than a skipped row. An event
+        // with no track snapshot and no local row is left out instead of failing the whole pass.
+        trackDao.upsertAll(cloudEvents.mapNotNull { it.track?.toEntity() })
+        val knownTracks = trackDao.findByIds(cloudEvents.map { it.trackId }.distinct())
+            .mapTo(HashSet()) { it.id }
+        val usable = cloudEvents.filter { it.trackId in knownTracks }
+        listeningEventDao.insertAllIgnoring(
+            usable.map { event ->
+                ListeningEventEntity(
+                    eventId = event.eventId,
+                    trackId = event.trackId,
+                    startedAt = event.startedAt,
+                    playDurationMs = event.playDurationMs,
+                    completed = event.completed,
+                    syncedAt = clock.nowMillis(),
+                )
+            },
+        )
+        foldListeningIntoHistory(historyDao, listeningEventDao, usable.map { it.trackId }.distinct())
+        settingDao.put(SettingEntity(watermarkKey, cloudEvents.maxOf { it.startedAt }.toString()))
     }
 
     private suspend fun applyPlaylist(cloud: CloudPlaylist) {
@@ -286,5 +315,35 @@ class DefaultCloudSyncRepository @Inject constructor(
         /** A batch, not the whole history: a sync is meant to finish, not to page forever. */
         const val EVENT_PUSH_LIMIT = 400
         const val EVENT_PULL_LIMIT = 1_000L
+
+        /** Where the last pull stopped, per account, so the next one reads only newer plays. */
+        const val EVENTS_PULLED_THROUGH_KEY = "cloud_events_pulled_through"
+
+        /** How far before that point a pull reaches back, for plays a device uploaded late. */
+        const val LATE_UPLOAD_MARGIN_MS = 3L * 24 * 60 * 60 * 1000
+    }
+}
+
+/**
+ * Brings the history rows of [trackIds] up to what the listening log holds. Taking the larger of
+ * each value keeps it idempotent: running it again, or over plays this phone already counted when
+ * they started, changes nothing.
+ */
+internal suspend fun foldListeningIntoHistory(
+    historyDao: HistoryDao,
+    listeningEventDao: ListeningEventDao,
+    trackIds: List<String>,
+) {
+    // Below SQLite's bound-variable limit on the oldest supported Android versions.
+    trackIds.chunked(500).forEach { ids ->
+        val existing = historyDao.findByIds(ids).associateBy { it.trackId }
+        val updated = listeningEventDao.tallies(ids).mapNotNull { tally ->
+            val row = existing[tally.trackId]
+            val playedAt = maxOf(row?.playedAt ?: 0L, tally.lastPlayedAt)
+            val playCount = maxOf(row?.playCount ?: 0, tally.plays)
+            if (row != null && row.playedAt == playedAt && row.playCount == playCount) return@mapNotNull null
+            HistoryEntity(trackId = tally.trackId, playedAt = playedAt, playCount = playCount)
+        }
+        if (updated.isNotEmpty()) historyDao.upsertAll(updated)
     }
 }
