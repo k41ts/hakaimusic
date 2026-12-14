@@ -136,6 +136,32 @@ async function tryInstance(host: string, videoId: string): Promise<AudioSource |
  * to play this song).
  */
 export async function resolveSource(videoId: string, skip: ReadonlySet<SourceKey> = new Set()): Promise<AudioSource> {
+  if (skip.size === 0) {
+    const early = ahead.get(videoId)
+    ahead.delete(videoId)
+    if (early && Date.now() - early.at < AHEAD_TTL_MS) {
+      const source = await early.source.catch(() => null)
+      if (source) return source
+    }
+  }
+  return findSource(videoId, skip)
+}
+
+/** Stream addresses found before they were needed, so the next song starts without the lookup. */
+const ahead = new Map<string, { at: number; source: Promise<AudioSource> }>()
+/** Well inside the time a stream address stays valid. */
+const AHEAD_TTL_MS = 20 * 60_000
+
+/** Looks the song's stream up now, for a later resolveSource. Keeps only the latest few. */
+export function prefetchSource(videoId: string) {
+  if (ahead.has(videoId)) return
+  const source = findSource(videoId, new Set())
+  source.catch(() => ahead.delete(videoId))
+  ahead.set(videoId, { at: Date.now(), source })
+  while (ahead.size > 3) ahead.delete(ahead.keys().next().value!)
+}
+
+async function findSource(videoId: string, skip: ReadonlySet<SourceKey>): Promise<AudioSource> {
   const direct = async () => (!skip.has('direct') && !directBlocked() ? tryDirect(videoId) : null)
   if (PRIMARY === 'direct') {
     return (await direct()) ?? (await tryInvidious(videoId, skip)) ?? fail()

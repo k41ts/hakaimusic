@@ -10,6 +10,7 @@
  * actually playing, closed out when the track changes or ends, so a paused track at 3:00 is not
  * three minutes of listening and a seek does not reset it.
  */
+import { prefetchSource } from '../lib/sources.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../lib/api.ts'
 import { displayArtist, identify } from '../lib/identity.ts'
@@ -160,6 +161,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const active = useRef<EngineKind>('audio')
   /** The id the active engine has loaded, or null when nothing is loaded yet. */
   const loadedId = useRef<string | null>(null)
+  /** A song was asked to play and has not started yet: its position is 0 until it does. */
+  const starting = useRef(false)
   /** Whether loading the current item should start playback (false right after a page reload). */
   const shouldPlay = useRef(false)
   const audioRetries = useRef(0)
@@ -239,6 +242,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setEngine(kind)
       audioRetries.current = 0
       loadedId.current = track.id
+      starting.current = play
       setPosition(0)
       setDuration((track.durationMs ?? 0) / 1000)
       if (play) setBuffering(true)
@@ -325,7 +329,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   handlers.current = {
     onPlaying: (kind) => {
       if (kind !== active.current) return
+      starting.current = false
       failuresInRow.current = 0
+      // Look the next song's stream up now, so Next starts it without waiting on the lookup.
+      const { queue: q, index: i } = live.current
+      const upcoming = q[i + 1]?.track
+      if (kind === 'audio' && upcoming) prefetchSource(upcoming.id)
       setPlaying(true)
       setBuffering(false)
       const d = activeEngine()?.duration()
@@ -409,7 +418,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!playing) return
     const timer = setInterval(() => {
       const e = getEngine(active.current)
-      if (!e) return
+      // Until the new song starts, the engine may still report the last one's position.
+      if (!e || starting.current) return
       const t = e.time()
       const d = e.duration()
       setPosition(t)

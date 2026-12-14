@@ -49,6 +49,8 @@ export class AudioEngine implements Engine {
   private stopped = true
   /** Bumped on every load, so a slow lookup for an old song can't take over the element. */
   private generation = 0
+  /** The engine paused the last song itself to switch to the next; its pause event is not the listener's. */
+  private switching = false
   private source: AudioSource | null = null
   /** Sources that already failed for the current song. */
   private failed = new Set<SourceKey>()
@@ -65,7 +67,12 @@ export class AudioEngine implements Engine {
     })
     audio.addEventListener('pause', () => {
       // `pause` also fires at the end and on stop(); only a real pause is reported as one.
-      if (!audio.ended && !this.stopped) events.onPaused('audio')
+      // Nor is the silence this engine makes between two songs.
+      if (this.switching) {
+        this.switching = false
+        return
+      }
+      if (!audio.ended && !this.stopped && audio.getAttribute('src')) events.onPaused('audio')
     })
     audio.addEventListener('waiting', () => events.onBuffering('audio'))
     audio.addEventListener('ended', () => events.onEnded('audio'))
@@ -107,6 +114,17 @@ export class AudioEngine implements Engine {
     const generation = ++this.generation
     this.stopped = false
     this.events.onBuffering('audio')
+    if (at === 0) {
+      // A new song: silence the last one now rather than after the lookup, so it does not play on
+      // and its position does not show against the new song in the meantime.
+      this.clearStartTimer()
+      if (!this.audio.paused) {
+        this.switching = true
+        this.audio.pause()
+      }
+      this.audio.removeAttribute('src')
+      this.audio.load()
+    }
     let source: AudioSource
     try {
       source = await resolveSource(videoId, this.failed)
