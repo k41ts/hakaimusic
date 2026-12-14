@@ -22,6 +22,9 @@ import { AudioEngine, EmbedEngine, NO_SOURCE, type Engine, type EngineEvents, ty
 import { useSession } from './session.tsx'
 import { toast } from './toast.tsx'
 
+/** How many songs autoplay keeps queued after the current one. */
+const AUTOPLAY_AHEAD = 10
+
 export type Repeat = 'off' | 'all' | 'one'
 
 export interface QueueItem {
@@ -443,10 +446,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [queue, index, volume])
 
-  // Autoplay: when the end of the queue is near, extend it from the current track's related list.
+  // Autoplay: keep about ten songs ahead in Up next, topped up from the radio as they are played.
   useEffect(() => {
     if (!autoplay || !current || repeat !== 'off' || extending.current) return
-    if (index < queue.length - 2) return
+    if (queue.length - 1 - index >= AUTOPLAY_AHEAD) return
     extending.current = true
     // Follow the artist of the song the user picked, not wherever autoplay has drifted since.
     const seed = radioSeed.current ?? current
@@ -467,9 +470,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const exclude = new Set(q.map((item) => item.track.id))
         const played = new Set(q.map((item) => looseTitle(item.track)))
         const fresh = (t: Track) => isSong(t) && !played.has(looseTitle(t))
-        const own = rank(artistSongs.filter(fresh), profile, { exclude, perArtist: 50, limit: 7, novelOnly: false })
-        const others = rank(related.filter(fresh), profile, { exclude, perArtist: 2, limit: 10, novelOnly: false })
-        const picks = interleave(own, others, 10)
+        const own = rank(artistSongs.filter(fresh), profile, { exclude, perArtist: 50, limit: 10, novelOnly: false })
+        const others = rank(related.filter(fresh), profile, { exclude, perArtist: 3, limit: 15, novelOnly: false })
+        const picks = interleave(own, others, 15)
         if (picks.length) setQueue((items) => [...items, ...wrap(picks, true)])
       })
       .catch(() => undefined)
