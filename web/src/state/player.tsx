@@ -17,6 +17,7 @@ import { buildProfile, rank } from '../lib/recommend.ts'
 import { coverUrl } from '../components/Cover.tsx'
 import { artistQuery, interleave, isSong, looseTitle, sameArtist } from '../lib/radio.ts'
 import type { Track } from '../lib/types.ts'
+import { holdMediaKeys } from '../lib/silentKeepalive.ts'
 import { AudioEngine, EmbedEngine, NO_SOURCE, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
 import { useSession } from './session.tsx'
 import { toast } from './toast.tsx'
@@ -544,6 +545,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
   }, [actions, playing])
+
+  // While the embed plays, a silent clip here keeps the media keys coming to the handlers above.
+  useEffect(() => holdMediaKeys(engine === 'embed' && playing), [engine, playing])
 
   // Keyboard: space to play/pause, shift+arrows to skip, unless typing.
   useEffect(() => {
