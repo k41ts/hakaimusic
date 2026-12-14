@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -141,8 +142,13 @@ private fun ResultList(
 
                     is SearchResult.ChannelResult -> CompactRow(
                         title = result.name,
-                        subtitle = result.subscriberLabel.orEmpty(),
+                        subtitle = if (result.isArtist) {
+                            "Artist"
+                        } else {
+                            listOfNotNull("Channel", result.subscriberLabel).joinToString(" • ")
+                        },
                         thumbnailUrl = result.avatarUrl,
+                        round = true,
                         onClick = { onChannelClick(result.id) },
                     )
                 }
@@ -161,6 +167,7 @@ private fun CompactRow(
     subtitle: String,
     thumbnailUrl: String?,
     onClick: () -> Unit,
+    round: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -173,7 +180,8 @@ private fun CompactRow(
         Artwork(
             url = thumbnailUrl,
             fallbackText = title,
-            shape = MaterialTheme.shapes.small,
+            // People are round, as on the web app and on Spotify.
+            shape = if (round) CircleShape else MaterialTheme.shapes.small,
             modifier = Modifier.size(52.dp),
         )
         Column(modifier = Modifier.weight(1f)) {

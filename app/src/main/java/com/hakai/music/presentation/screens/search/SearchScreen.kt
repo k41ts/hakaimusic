@@ -120,7 +120,7 @@ fun SearchScreen(
         FilterChipRow(
             options = SearchFilter.entries,
             selected = filter,
-            label = { it.name.lowercase().replaceFirstChar(Char::uppercase) },
+            label = { it.label() },
             onSelect = { filter = it },
             contentPadding = PaddingValues(horizontal = 0.dp),
         )
@@ -234,4 +234,13 @@ private fun RecentSearchRow(
             )
         }
     }
+}
+
+/** Spotify's words for the filters, as on the web app. */
+private fun SearchFilter.label(): String = when (this) {
+    SearchFilter.ALL -> "All"
+    SearchFilter.TRACKS -> "Songs"
+    SearchFilter.VIDEOS -> "Videos"
+    SearchFilter.PLAYLISTS -> "Playlists"
+    SearchFilter.CHANNELS -> "Artists"
 }

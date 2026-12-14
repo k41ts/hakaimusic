@@ -1,5 +1,6 @@
 package com.hakai.music.source.api
 
+import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
@@ -26,6 +27,9 @@ interface MediaSource {
     suspend fun getPlaylist(id: String, continuation: String? = null): Playlist?
 
     suspend fun getChannel(id: String, continuation: String? = null): Channel?
+
+    /** The artist page for a channel, or null when the channel is not an artist's. */
+    suspend fun getArtist(id: String): ArtistPage? = null
 
     /** The artist's photo, by artist page or else by name; null when there is none to show. */
     suspend fun artistPhoto(channelId: String?, name: String): String? = null

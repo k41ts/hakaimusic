@@ -6,6 +6,7 @@ import com.hakai.music.core.network.CircuitBreaker
 import com.hakai.music.core.network.retrying
 import com.hakai.music.core.util.Clock
 import com.hakai.music.di.IoDispatcher
+import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
@@ -49,6 +50,8 @@ class DefaultCatalogRepository @Inject constructor(
 
     override suspend fun getRelated(id: String, continuation: String?): SearchPage =
         call { mediaSource.getRelated(id, continuation) }
+
+    override suspend fun getArtist(id: String): ArtistPage? = call { mediaSource.getArtist(id) }
 
     private val artistPhotos = java.util.concurrent.ConcurrentHashMap<String, String>()
 

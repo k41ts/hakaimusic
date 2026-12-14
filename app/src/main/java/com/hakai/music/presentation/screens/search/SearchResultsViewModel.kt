@@ -81,7 +81,7 @@ class SearchResultsViewModel @Inject constructor(
                 merged.isEmpty() -> UiState.Empty
                 else -> UiState.Content(
                     SearchResultsContent(
-                        results = merged.distinctBy { it.id },
+                        results = artistsFirst(merged.distinctBy { it.id }),
                         hasMore = page.continuation != null,
                         loadingMore = false,
                     ),
@@ -99,4 +99,15 @@ class SearchResultsViewModel @Inject constructor(
             }
         }
     }
+}
+
+/**
+ * Artists before everything else, and each artist once: YouTube lists an artist's own channel and
+ * the "- Topic" channel it makes for their releases, and both open the same artist page.
+ */
+internal fun artistsFirst(results: List<SearchResult>): List<SearchResult> {
+    val seen = mutableSetOf<String>()
+    val artists = results.filterIsInstance<SearchResult.ChannelResult>().filter { it.isArtist }
+        .filter { seen.add(it.name.lowercase().filter(Char::isLetterOrDigit)) }
+    return artists + results.filterNot { it is SearchResult.ChannelResult && it.isArtist }
 }

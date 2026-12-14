@@ -1,5 +1,6 @@
 package com.hakai.music.domain.repository
 
+import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
@@ -23,6 +24,9 @@ interface CatalogRepository {
     suspend fun getChannel(id: String, continuation: String?): Channel?
 
     suspend fun getRelated(id: String, continuation: String?): SearchPage
+
+    /** The artist page for a channel, or null when the channel is not an artist's. */
+    suspend fun getArtist(id: String): ArtistPage? = null
 
     /** The artist's own photo, as YouTube Music shows it; null when there is none or it failed. */
     suspend fun artistPhoto(channelId: String?, name: String): String? = null

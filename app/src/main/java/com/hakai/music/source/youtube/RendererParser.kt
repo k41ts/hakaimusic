@@ -41,6 +41,7 @@ object RendererParser {
     private const val PLAYLIST_RENDERER = "playlistRenderer"
     private const val GRID_PLAYLIST_RENDERER = "gridPlaylistRenderer"
     private const val CHANNEL_RENDERER = "channelRenderer"
+    private val TOPIC_SUFFIX = Regex("""\s+-\s+Topic$""")
 
     fun parseResults(root: JsonObject): List<SearchResult> {
         val results = mutableListOf<SearchResult>()
@@ -180,12 +181,18 @@ object RendererParser {
 
     private fun parseChannel(renderer: JsonObject): SearchResult.ChannelResult? {
         val id = renderer.stringOrNull("channelId") ?: return null
+        val name = renderer.readText("title") ?: return null
+        val badges = (renderer["ownerBadges"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val verifiedArtist = badges.any {
+            (it["metadataBadgeRenderer"] as? JsonObject)?.stringOrNull("style") == "BADGE_STYLE_TYPE_VERIFIED_ARTIST"
+        }
         return SearchResult.ChannelResult(
             id = id,
-            name = renderer.readText("title") ?: return null,
+            name = name.replace(TOPIC_SUFFIX, ""),
             avatarUrl = renderer.bestThumbnail(),
             subscriberLabel = renderer.readText("videoCountText")
                 ?: renderer.readText("subscriberCountText"),
+            isArtist = verifiedArtist || TOPIC_SUFFIX.containsMatchIn(name),
         )
     }
 

@@ -1,5 +1,6 @@
 package com.hakai.music.source.youtube
 
+import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
 import com.hakai.music.domain.model.TrackSource
 import kotlinx.serialization.json.JsonArray
@@ -58,7 +59,11 @@ object MusicParser {
         val byline = column(1)
         // A song's byline reads "Artist • Album • 3:33"; another kind of row starts "Video • ".
         if (byline.firstOrNull()?.string("text")?.trim() in NOT_SONGS) return null
-        val duration = byline.reversed()
+        // Search rows end their byline with the length; playlist and album rows keep it in a column
+        // of its own on the right.
+        val fixed = (renderer["fixedColumns"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .flatMap { it.obj("musicResponsiveListItemFixedColumnRenderer")?.obj("text").runs() }
+        val duration = (byline + fixed).reversed()
             .mapNotNull { it.string("text")?.trim() }
             .firstOrNull { DURATION.matches(it) }
         val (artist, channelId) = credits(byline)
@@ -118,7 +123,7 @@ object MusicParser {
         run.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")
 
     /** The largest thumbnail, asked for at a square size big enough for the full player. */
-    private fun lastThumbnail(node: JsonElement?): String? {
+    private fun lastThumbnail(node: JsonElement?, raw: Boolean = false): String? {
         fun find(value: JsonElement?, depth: Int): String? {
             if (depth > THUMB_DEPTH || value !is JsonObject) return null
             (value["thumbnails"] as? JsonArray)?.let { list ->
@@ -127,6 +132,7 @@ object MusicParser {
             return value.values.firstNotNullOfOrNull { find(it, depth + 1) }
         }
         val url = find(node, 0) ?: return null
+        if (raw) return url
         return if (SIZED_ART.containsMatchIn(url)) url.replace(SIZED_ART, "=w544-h544-l90-rj") else url
     }
 
@@ -181,6 +187,53 @@ object MusicParser {
         return match
     }
 
+    /**
+     * Artists, from an artist search, whose name is the search or part of it ("tulus", "tulus teh
+     * hijau"): what Spotify puts first. A search for a song or a soundtrack names no artist and
+     * gets none, and a page that only shares a song's name, with no listeners, is left out.
+     */
+    fun matchingArtists(root: JsonObject, query: String, max: Int = 3): List<SearchResult.ChannelResult> {
+        val wanted = looseName(query)
+        val found = mutableListOf<SearchResult.ChannelResult>()
+        fun visit(node: JsonElement, depth: Int) {
+            if (found.size >= max || depth > MAX_DEPTH) return
+            when (node) {
+                is JsonArray -> node.forEach { visit(it, depth + 1) }
+                is JsonObject -> {
+                    val item = node.obj("musicResponsiveListItemRenderer")
+                    if (item == null) {
+                        node.values.forEach { visit(it, depth + 1) }
+                        return
+                    }
+                    val columns = (item["flexColumns"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                    fun column(index: Int) = columns.getOrNull(index)
+                        ?.obj("musicResponsiveListItemFlexColumnRenderer")?.obj("text").runs()
+                        .joinToString("") { it.string("text").orEmpty() }.trim()
+                    val id = item.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")
+                    val name = column(0)
+                    val key = looseName(name)
+                    val byline = column(1)
+                    if (id == null || !CHANNEL_ID.matches(id) || key.isEmpty()) return
+                    if (!(wanted.contains(key) || key.contains(wanted))) return
+                    if (!byline.contains("monthly", ignoreCase = true)) return
+                    val photo = lastThumbnail(item["thumbnail"], raw = true)
+                    found += SearchResult.ChannelResult(
+                        id = id,
+                        name = name,
+                        avatarUrl = photo?.let {
+                            if (PHOTO_HOST.containsMatchIn(it)) it.replace(SIZE_SUFFIX, "") + "=w320-h320-p-l90-rj" else it
+                        },
+                        subscriberLabel = byline.replace(ARTIST_PREFIX, "").ifBlank { null },
+                        isArtist = true,
+                    )
+                }
+                else -> Unit
+            }
+        }
+        visit(root, 0)
+        return found
+    }
+
     private fun looseName(name: String): String =
         java.text.Normalizer.normalize(name.lowercase(), java.text.Normalizer.Form.NFKC)
             .replace(TOPIC, "")
@@ -200,6 +253,7 @@ object MusicParser {
     private val PHOTO_HOST = Regex("""^https://(yt3|lh3)\.googleusercontent\.com/""")
     private val SIZE_SUFFIX = Regex("""=[^/=]*$""")
     private val TOPIC = Regex("""\s*-\s*topic$""")
+    private val ARTIST_PREFIX = Regex("""^Artist\s*•\s*""")
     val CHANNEL_ID = Regex("""^UC[A-Za-z0-9_-]{22}$""")
     private const val PHOTO_SIZE = 800
 

@@ -243,6 +243,8 @@ fun HakaiApp(
                             channelId = route.channelId,
                             onBack = navController::popBackStack,
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                            onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
+                            onArtistClick = { id -> navController.navigate(ChannelRoute(id)) },
                         )
                     }
                 }

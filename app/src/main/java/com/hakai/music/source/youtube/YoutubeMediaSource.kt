@@ -1,5 +1,6 @@
 package com.hakai.music.source.youtube
 
+import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
@@ -59,6 +60,11 @@ class YoutubeMediaSource @Inject constructor(
                 } else {
                     null
                 }
+                val artists = if (filter == SearchFilter.ALL && continuation == null) {
+                    async { runCatching { matchingArtists(query) }.getOrNull() }
+                } else {
+                    null
+                }
                 val response = client.music(
                     "search",
                     buildJsonObject {
@@ -73,6 +79,7 @@ class YoutubeMediaSource @Inject constructor(
                 val songs = MusicParser.tracks(response)
                 if (songs.isEmpty()) {
                     others?.cancel()
+                    artists?.cancel()
                     return@coroutineScope null
                 }
                 val extras = others?.await()
@@ -80,7 +87,8 @@ class YoutubeMediaSource @Inject constructor(
                     ?.filterNot { it is SearchResult.TrackResult }
                     .orEmpty()
                 SearchPage(
-                    results = songs.map(SearchResult::TrackResult) + extras,
+                    // The artist the search names comes first, as on Spotify.
+                    results = artists?.await().orEmpty() + songs.map(SearchResult::TrackResult) + extras,
                     continuation = RendererParser.findContinuation(response)?.let { MUSIC_TOKEN + it },
                 )
             }
@@ -116,7 +124,8 @@ class YoutubeMediaSource @Inject constructor(
         val tracks = RendererParser.parseTracks(response)
         return Playlist(
             id = id,
-            title = response.headerTitle() ?: id,
+            // YouTube titles an album's playlist "Album - Teh Hijau".
+            title = response.headerTitle()?.replace(ALBUM_PREFIX, "") ?: id,
             author = null,
             thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl,
             trackCount = tracks.size,
@@ -167,6 +176,29 @@ class YoutubeMediaSource @Inject constructor(
      * YouTube Music's "start radio" for one song (`RDAMVM<id>`): it leans on the song's artist and
      * carries album art. Too short an answer is treated as none.
      */
+    override suspend fun getArtist(id: String): ArtistPage? {
+        val parsed = ArtistParser.parse(id, artistPage(id)) ?: return null
+        val songs = parsed.songsPlaylistId?.let { playlistId ->
+            // Top songs rows carry plays but no length; the whole songs list has the lengths.
+            try {
+                MusicParser.tracks(client.music("browse", buildJsonObject { put("browseId", playlistId) }))
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                HakaiLog.warn(LogArea.SEARCH, "artist songs list failed", failure)
+                null
+            }
+        }.orEmpty()
+        val lengths = songs.associate { it.id to it.durationMs }
+        val page = parsed.page
+        return page.copy(
+            popular = page.popular.map { popular ->
+                popular.copy(track = popular.track.copy(durationMs = popular.track.durationMs ?: lengths[popular.track.id]))
+            },
+            songs = songs.ifEmpty { page.popular.map { it.track } },
+        )
+    }
+
     override suspend fun artistPhoto(channelId: String?, name: String): String? {
         val pageId = channelId?.takeIf { MusicParser.CHANNEL_ID.matches(it) }
         if (pageId != null) {
@@ -185,6 +217,19 @@ class YoutubeMediaSource @Inject constructor(
         ) ?: return null
         return MusicParser.artistPhoto(artistPage(found))
     }
+
+    /** Artists whose name is the search or part of it, with listeners; see [MusicParser.matchingArtists]. */
+    private suspend fun matchingArtists(query: String): List<SearchResult.ChannelResult> =
+        MusicParser.matchingArtists(
+            client.music(
+                "search",
+                buildJsonObject {
+                    put("query", query)
+                    put("params", MusicParser.ARTISTS_PARAMS)
+                },
+            ),
+            query,
+        )
 
     private suspend fun artistPage(id: String) = client.music("browse", buildJsonObject { put("browseId", id) })
 
@@ -253,5 +298,6 @@ class YoutubeMediaSource @Inject constructor(
         /** Marks a continuation as YouTube Music's, so the next page goes back to the same place. */
         const val MUSIC_TOKEN = "m:"
         const val MIN_RADIO = 5
+        val ALBUM_PREFIX = Regex("""^Album\s+-\s+""")
     }
 }

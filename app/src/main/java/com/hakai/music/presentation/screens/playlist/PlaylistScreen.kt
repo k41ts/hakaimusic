@@ -33,6 +33,7 @@ import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.messageRes
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalChromeInset
 
 @Composable
 fun PlaylistScreen(
@@ -82,7 +83,7 @@ fun PlaylistScreen(
             is UiState.Content -> TrackActionsHost { onTrackMenu ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING),
+                    contentPadding = PaddingValues(bottom = LIST_BOTTOM_PADDING + LocalChromeInset.current),
                     verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.xs),
                 ) {
                     if (stage) {

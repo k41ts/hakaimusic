@@ -25,6 +25,8 @@ sealed interface SearchResult {
         val name: String,
         val avatarUrl: String?,
         val subscriberLabel: String?,
+        /** An artist's official channel, or the "- Topic" channel YouTube makes for their releases. */
+        val isArtist: Boolean = false,
     ) : SearchResult
 }
 
