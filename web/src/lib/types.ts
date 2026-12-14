@@ -101,3 +101,25 @@ export function resultId(result: SearchResult): string {
       return `c:${result.channel.id}`
   }
 }
+
+/** A mood or genre YouTube Music curates playlists for; opens with its params. */
+export interface Mood {
+  title: string
+  params: string
+  /** The stripe colour YouTube Music gives it, as #rrggbb, when it gives one. */
+  color: string | null
+}
+
+/** What Search shows before anything is typed: Spotify's "Browse all". */
+export interface ExplorePage {
+  trending: Track[]
+  newReleases: ArtistRelease[]
+  topArtists: ArtistSummary[]
+  charts: PlaylistSummary[]
+  moods: Mood[]
+}
+
+export interface MoodPage {
+  title: string
+  sections: { title: string; playlists: PlaylistSummary[] }[]
+}

@@ -3,8 +3,9 @@
  * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
  */
 import { artistPage } from './artist.ts'
+import { explorePage, moodPage } from './explore.ts'
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
-import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks, searchArtists } from './music.ts'
+import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks, searchArtists, videoLyrics } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
@@ -122,6 +123,17 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
       const name = param(url, 'name', 200)
       if (!id && !name) throw new BadRequest('id or name required')
       return { body: await artistPhoto(id, name), maxAge: 86_400 }
+    }
+    case 'explore':
+      return { body: await explorePage(), maxAge: 3600 }
+    case 'mood': {
+      const params = required(url, 'params', /^[A-Za-z0-9_%=-]{8,200}$/)
+      return { body: await moodPage(params), maxAge: 21_600 }
+    }
+    case 'lyrics': {
+      // YouTube Music's own words for this video; the client asks only when LRCLIB had no match.
+      const id = required(url, 'id', VIDEO_ID)
+      return { body: { lyrics: await videoLyrics(id) }, maxAge: 86_400 }
     }
     case 'artistPage': {
       // { artist: null } for a channel that is not an artist, so the client shows it as a channel.

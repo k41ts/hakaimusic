@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon.tsx'
 import { CollectionCard, Shelf } from '../components/Shelf.tsx'
 import { TrackList } from '../components/TrackRow.tsx'
 import { api } from '../lib/api.ts'
+import { BrowseAll } from './Explore.tsx'
 import type { ChannelSummary, SearchFilter, SearchResult, Track } from '../lib/types.ts'
 import { resultId } from '../lib/types.ts'
 
@@ -173,7 +174,7 @@ export function Search() {
         </div>
       )}
 
-      {status === 'idle' && <p className="empty">Find a song, an artist or a playlist. Results come straight from YouTube.</p>}
+      {status === 'idle' && <BrowseAll />}
       {status === 'loading' && <div className="loading-rows" aria-label="Loading">{Array.from({ length: 8 }, (_, i) => <div key={i} className="skeleton skeleton-row" />)}</div>}
       {status === 'error' && (
         <p className="empty">

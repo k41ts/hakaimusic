@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.hakai.music.core.config.ConfigProvider
 import com.hakai.music.core.config.UserPreferences
 import com.hakai.music.core.config.UserSettings
+import com.hakai.music.data.repository.LyricsPreloader
 import com.hakai.music.data.repository.QueueAutoExtender
 import com.hakai.music.data.sync.CloudSyncScheduler
 import com.hakai.music.data.update.AppUpdater
@@ -27,6 +28,7 @@ class MainViewModel @Inject constructor(
     private val syncScheduler: CloudSyncScheduler,
     private val appUpdater: AppUpdater,
     queueAutoExtender: QueueAutoExtender,
+    lyricsPreloader: LyricsPreloader,
 ) : ViewModel() {
 
     /**
@@ -36,6 +38,8 @@ class MainViewModel @Inject constructor(
     init {
         // Watches the session queue and tops it up as it drains. Nothing waits on it.
         queueAutoExtender.start()
+        // Fetches the next song's lyrics ahead of it. Nothing waits on it either.
+        lyricsPreloader.start()
 
         viewModelScope.launch {
             configProvider.loadCached()

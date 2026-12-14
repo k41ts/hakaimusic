@@ -44,6 +44,9 @@ data class PlaylistRoute(val playlistId: String, val isLocal: Boolean)
 @Serializable
 data class ChannelRoute(val channelId: String)
 
+@Serializable
+data class MoodRoute(val params: String, val title: String)
+
 /** The five destinations reachable from the floating bottom bar. */
 enum class TopLevelDestination(
     val route: Any,

@@ -2,6 +2,7 @@ package com.hakai.music.presentation.screens.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hakai.music.domain.model.ExplorePage
 import com.hakai.music.domain.model.SearchHistoryEntry
 import com.hakai.music.domain.repository.CatalogRepository
 import com.hakai.music.domain.repository.LibraryRepository
@@ -42,6 +43,16 @@ class SearchViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyList(),
         )
+
+    /** Search's "Browse all". Null until loaded, and stays null if it cannot be. */
+    private val _explore = MutableStateFlow<ExplorePage?>(null)
+    val explore: StateFlow<ExplorePage?> = _explore.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _explore.value = runCatching { catalogRepository.explore() }.getOrNull()
+        }
+    }
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()

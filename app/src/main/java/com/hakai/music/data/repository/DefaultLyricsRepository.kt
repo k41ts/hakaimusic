@@ -20,6 +20,7 @@ import com.hakai.music.domain.recommendation.Romanizer
 import com.hakai.music.domain.recommendation.TrackMetadata
 import com.hakai.music.domain.repository.LyricsRepository
 import com.hakai.music.source.lyrics.LyricsProvider
+import com.hakai.music.source.lyrics.YouTubeMusicLyrics
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.first
 @Singleton
 class DefaultLyricsRepository @Inject constructor(
     private val providers: Set<@JvmSuppressWildcards LyricsProvider>,
+    private val videoLyrics: YouTubeMusicLyrics,
     private val lyricsDao: LyricsDao,
     private val settingDao: SettingDao,
     private val preferences: UserPreferences,
@@ -74,6 +76,22 @@ class DefaultLyricsRepository @Inject constructor(
             val byTitle = ask(query.copy(artist = null))
             asked = Asked(asked.candidates + byTitle.candidates, asked.failed && byTitle.failed)
             matched = LyricsMatcher.best(query, asked.candidates)
+        }
+        // No synced sheet agreed with the song: the words YouTube Music shows for this very video.
+        // They are not timed, but they are this recording's and need no guessing.
+        if (matched == null) {
+            videoLyrics.forVideo(track.id)?.let { words ->
+                val lines = LrcParser.parsePlain(words.text)
+                if (lines.isNotEmpty()) {
+                    matched = Lyrics(
+                        trackId = track.id,
+                        source = words.source?.let { "YouTube Music · $it" } ?: "YouTube Music",
+                        synced = false,
+                        lines = lines,
+                    )
+                    asked = asked.copy(failed = false)
+                }
+            }
         }
         HakaiLog.info(LogArea.SEARCH) {
             "LYRICS track=${track.id} candidates=${asked.candidates.size} failed=${asked.failed} " +

@@ -43,7 +43,14 @@ class QueueAutoExtender @Inject constructor(
     /** Queue length at the last check, to notice when a fresh queue replaces the old one. */
     private var lastKnownSize = 0
 
+    private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Once per process. The screen that calls it is created again on every rotation, and each
+     * extra watcher would ask for its own extension of the same queue.
+     */
     fun start() {
+        if (!started.compareAndSet(false, true)) return
         scope.launch {
             playbackController.queue
                 .map { snapshot ->

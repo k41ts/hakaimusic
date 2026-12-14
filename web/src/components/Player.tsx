@@ -5,6 +5,7 @@ import { cover } from './Shelf.tsx'
 import { Cover } from './Cover.tsx'
 import { displayArtist, identify } from '../lib/identity.ts'
 import { activeLine, lyricsFor, type Lyrics } from '../lib/lyrics.ts'
+import { sleepLabel, sleepTimer, useSleepTimer } from '../lib/sleepTimer.ts'
 import type { Track } from '../lib/types.ts'
 import { usePlayer } from '../state/player.tsx'
 import { useSession } from '../state/session.tsx'
@@ -190,7 +191,84 @@ function Volume() {
 }
 
 /** Desktop bottom bar; on mobile it collapses to the mini player above the tab bar. */
+/**
+ * Looks up the next song's lyrics while this one plays, so they are there the moment it starts.
+ * One song ahead, a few seconds in: a skip straight away costs nothing.
+ */
+function usePreloadNextLyrics() {
+  const player = usePlayer()
+  const next = player.queue[player.index + 1]?.track
+  useEffect(() => {
+    if (!next) return
+    const timer = window.setTimeout(() => void lyricsFor(next), 8000)
+    return () => window.clearTimeout(timer)
+  }, [next])
+}
+
+/** Pauses when the sleep timer runs out: at its time, or as the song it was set on gives way. */
+function useRunSleepTimer() {
+  const player = usePlayer()
+  const timer = useSleepTimer()
+  const currentId = player.current?.id
+  useEffect(() => {
+    if (timer.kind !== 'at') return
+    const wait = window.setTimeout(() => {
+      if (player.playing) player.toggle()
+      sleepTimer.off()
+    }, Math.max(0, timer.endsAt - Date.now()))
+    return () => window.clearTimeout(wait)
+  }, [timer, player])
+  useEffect(() => {
+    if (timer.kind !== 'endOfSong' || !currentId || currentId === timer.trackId) return
+    // The next song has just begun: stop it at its first second rather than let it play.
+    if (player.playing) player.toggle()
+    player.seek(0)
+    sleepTimer.off()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timer, currentId])
+}
+
+/** "Sleep timer" beside the song's ⋯ in Now playing. */
+function SleepTimerControl() {
+  const player = usePlayer()
+  const timer = useSleepTimer()
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (timer.kind !== 'at') return
+    const tick = window.setInterval(() => setNow(Date.now()), 20_000)
+    return () => window.clearInterval(tick)
+  }, [timer])
+  const label = sleepLabel(timer, now)
+  return (
+    <label className={`sleep-timer${label ? ' is-on' : ''}`} title="Sleep timer">
+      <span className="sleep-timer-text">{label ?? 'Sleep'}</span>
+      <select
+        aria-label={label ? `Sleep timer: ${label}` : 'Sleep timer'}
+        value=""
+        onChange={(event) => {
+          const choice = event.target.value
+          if (choice === 'off') sleepTimer.off()
+          else if (choice === 'end' && player.current) sleepTimer.endOfSong(player.current.id)
+          else if (choice) sleepTimer.minutes(Number(choice))
+        }}
+      >
+        <option value="" disabled>
+          Sleep timer
+        </option>
+        <option value="15">15 minutes</option>
+        <option value="30">30 minutes</option>
+        <option value="45">45 minutes</option>
+        <option value="60">1 hour</option>
+        <option value="end">End of this song</option>
+        {label && <option value="off">Turn off</option>}
+      </select>
+    </label>
+  )
+}
+
 export function PlayerBar() {
+  usePreloadNextLyrics()
+  useRunSleepTimer()
   const player = usePlayer()
   const track = player.current
   if (!track) return <footer className="player-bar is-empty" />
@@ -308,6 +386,7 @@ export function NowPlaying() {
                 <span className="np-artist">{displayArtist(track)}</span>
               )}
             </div>
+            <SleepTimerControl />
             <TrackMenu track={track} />
           </div>
           <div className="np-controls">

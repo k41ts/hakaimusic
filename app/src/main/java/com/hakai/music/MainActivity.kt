@@ -17,12 +17,17 @@ import com.hakai.music.presentation.MainViewModel
 import com.hakai.music.presentation.theme.HakaiTheme
 import com.hakai.music.presentation.theme.HakaiThemeStyle
 import androidx.activity.viewModels
+import com.hakai.music.data.update.AppUpdater
+import com.hakai.music.data.update.UpdateCheckWorker
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    @Inject lateinit var appUpdater: AppUpdater
 
     private var pendingDeepLink by mutableStateOf<DeepLink?>(null)
 
@@ -32,6 +37,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         pendingDeepLink = intent?.dataString?.let(DeepLinkParser::parse)
+        showUpdateIfAsked(intent)
+        // Looks for new versions while the app is closed too; the launch check covers the rest.
+        UpdateCheckWorker.schedule(this)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -59,5 +67,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingDeepLink = intent.dataString?.let(DeepLinkParser::parse)
+        showUpdateIfAsked(intent)
+    }
+
+    /** Opened from the "new version" notification: straight to the update dialog. */
+    private fun showUpdateIfAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_SHOW_UPDATE, false) == true) appUpdater.showPrompt()
+    }
+
+    companion object {
+        const val EXTRA_SHOW_UPDATE = "com.hakai.music.SHOW_UPDATE"
     }
 }

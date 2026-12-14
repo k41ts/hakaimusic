@@ -6,6 +6,7 @@
  * closest, which is often a cover, a remix or a different song with the same name; the matcher
  * prefers showing nothing over showing the wrong lyrics.
  */
+import { api } from './api.ts'
 import { identify } from './identity.ts'
 import type { Track } from './types.ts'
 
@@ -20,6 +21,8 @@ export interface LyricsLine {
 export interface Lyrics {
   synced: boolean
   lines: LyricsLine[]
+  /** Where the words came from, when it is not LRCLIB. */
+  source?: string
 }
 
 export interface LyricsQuery {
@@ -226,12 +229,21 @@ export function lyricsFor(track: Track): Promise<Lyrics | null> {
         ),
       ),
     )
+    // No synced sheet agreed with the song: the words YouTube Music shows for this very video.
+    .then(async (found) => found ?? (await fromYouTubeMusic(track.id)))
     .catch(() => {
       cache.delete(track.id) // a network failure is worth retrying; a miss is not
       return null
     })
   cache.set(track.id, request)
   return request
+}
+
+async function fromYouTubeMusic(videoId: string): Promise<Lyrics | null> {
+  const { lyrics } = await api.lyrics(videoId)
+  if (!lyrics) return null
+  const lines = parsePlain(lyrics.text)
+  return lines.length ? { synced: false, lines, source: lyrics.source ? `YouTube Music · ${lyrics.source}` : 'YouTube Music' } : null
 }
 
 /** The line being sung at `ms`, or -1 before the first. */

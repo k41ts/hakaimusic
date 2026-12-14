@@ -117,7 +117,7 @@ object ArtistParser {
         )
     }
 
-    private fun release(item: JsonObject, shelfKind: String): ArtistRelease? {
+    internal fun release(item: JsonObject, shelfKind: String): ArtistRelease? {
         val title = item.obj("title").text() ?: return null
         val playlistId = findString(item["thumbnailOverlay"], "playlistId") ?: return null
         val subtitle = item.obj("subtitle").text().orEmpty()
@@ -133,7 +133,7 @@ object ArtistParser {
         )
     }
 
-    private fun playlist(item: JsonObject): SearchResult.PlaylistResult? {
+    internal fun playlist(item: JsonObject): SearchResult.PlaylistResult? {
         val title = item.obj("title").text() ?: return null
         val browseId = item.obj("navigationEndpoint")?.obj("browseEndpoint")?.string("browseId")
             ?.takeIf { it.startsWith("VL") } ?: return null
@@ -176,7 +176,7 @@ object ArtistParser {
             .mapNotNull { it.obj("musicResponsiveListItemFlexColumnRenderer")?.obj("text").text() }
             .firstOrNull { PLAYS.containsMatchIn(it) }
 
-    private fun pageType(item: JsonObject): String? =
+    internal fun pageType(item: JsonObject): String? =
         item.obj("navigationEndpoint")?.obj("browseEndpoint")
             ?.obj("browseEndpointContextSupportedConfigs")
             ?.obj("browseEndpointContextMusicConfig")
@@ -189,7 +189,7 @@ object ArtistParser {
     private fun squareArt(url: String): String =
         if (SIZED_ART.containsMatchIn(url)) url.replace(SIZED_ART, "=w544-h544-l90-rj") else url
 
-    private fun lastThumbnail(node: JsonElement?, depth: Int = 0): String? {
+    internal fun lastThumbnail(node: JsonElement?, depth: Int = 0): String? {
         if (depth > THUMB_DEPTH) return null
         return when (node) {
             is JsonObject -> (node["thumbnails"] as? JsonArray)?.let { (it.lastOrNull() as? JsonObject)?.string("url") }
@@ -208,7 +208,7 @@ object ArtistParser {
         }
     }
 
-    private fun JsonObject?.text(): String? =
+    internal fun JsonObject?.text(): String? =
         (this?.get("runs") as? JsonArray)?.filterIsInstance<JsonObject>()
             ?.joinToString("") { it.string("text").orEmpty() }?.trim()?.ifEmpty { null }
 

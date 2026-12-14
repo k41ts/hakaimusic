@@ -355,6 +355,24 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 .collection-detail { margin-top: 8px; color: var(--muted); }
 .collection-actions { display: flex; align-items: center; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
 
+/* The sleep timer: a pill with a native list over it, so the phone's own picker opens. */
+.sleep-timer { position: relative; flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--control); color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.sleep-timer:hover { color: var(--text); }
+.sleep-timer.is-on { color: var(--ground); background: var(--text); box-shadow: none; }
+.sleep-timer select { position: absolute; inset: 0; opacity: 0; cursor: pointer; font: inherit; }
+
+/* ---------- Browse all: moods and genres as coloured tiles ---------- */
+
+.browse-all { margin-top: 8px; }
+.browse-all .section:first-child { margin-top: 12px; }
+.mood-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; margin-top: 14px; }
+.mood-tile {
+  position: relative; overflow: hidden; display: flex; align-items: flex-end; min-height: 72px; padding: 12px 14px;
+  border-radius: 10px; background: var(--surface); font-weight: 700; font-size: 15px; line-height: 20px;
+  box-shadow: inset 4px 0 0 var(--mood, var(--control)); transition: background-color 0.15s;
+}
+.mood-tile:hover { background: var(--hover); }
+
 /* ---------- Artist page ---------- */
 
 .artist-skeleton { height: 320px; margin: -28px calc(-1 * var(--gutter)) 0; border-radius: 0; }
@@ -574,6 +592,7 @@ input[type='range']:hover::-moz-range-thumb, input[type='range']:focus-visible::
   .track-duration { display: none; }
   .track-row .menu-root { opacity: 1; }
   .track-detail { display: none; }
+  .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .artist-hero { min-height: 260px; margin-top: -16px; padding-top: 72px; }
   .artist-skeleton { height: 260px; margin-top: -16px; }
   .artist-about { flex-direction: column; gap: 16px; padding: 16px; }

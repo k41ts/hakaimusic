@@ -367,6 +367,8 @@ private fun SecondaryActions(
             label = if (labelled) "Queue" else null,
             onClick = onOpenQueue,
         )
+
+        SleepTimerAction(labelled = labelled)
     }
 }
 
@@ -415,7 +417,7 @@ private fun DownloadAction(
 }
 
 @Composable
-private fun LabelledIconButton(
+internal fun LabelledIconButton(
     icon: ImageVector,
     contentDescription: String,
     label: String?,

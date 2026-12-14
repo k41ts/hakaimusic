@@ -2,6 +2,8 @@ package com.hakai.music.source.api
 
 import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
+import com.hakai.music.domain.model.ExplorePage
+import com.hakai.music.domain.model.MoodPage
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.domain.model.SearchPage
@@ -30,6 +32,12 @@ interface MediaSource {
 
     /** The artist page for a channel, or null when the channel is not an artist's. */
     suspend fun getArtist(id: String): ArtistPage? = null
+
+    /** Search's "Browse all": trending, new releases, charts and moods. Null where there is none. */
+    suspend fun explore(): ExplorePage? = null
+
+    /** One mood or genre's playlists. */
+    suspend fun mood(params: String): MoodPage? = null
 
     /** The artist's photo, by artist page or else by name; null when there is none to show. */
     suspend fun artistPhoto(channelId: String?, name: String): String? = null

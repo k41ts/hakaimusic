@@ -2,6 +2,8 @@ package com.hakai.music.source.youtube
 
 import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
+import com.hakai.music.domain.model.ExplorePage
+import com.hakai.music.domain.model.MoodPage
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.core.logging.HakaiLog
@@ -176,6 +178,24 @@ class YoutubeMediaSource @Inject constructor(
      * YouTube Music's "start radio" for one song (`RDAMVM<id>`): it leans on the song's artist and
      * carries album art. Too short an answer is treated as none.
      */
+    override suspend fun explore(): ExplorePage = coroutineScope {
+        val charts = async {
+            runCatching { client.music("browse", buildJsonObject { put("browseId", "FEmusic_charts") }) }.getOrNull()
+        }
+        val explore = client.music("browse", buildJsonObject { put("browseId", "FEmusic_explore") })
+        ExploreParser.explore(explore, charts.await())
+    }
+
+    override suspend fun mood(params: String): MoodPage = ExploreParser.moodPage(
+        client.music(
+            "browse",
+            buildJsonObject {
+                put("browseId", ExploreParser.MOODS_CATEGORY)
+                put("params", params)
+            },
+        ),
+    )
+
     override suspend fun getArtist(id: String): ArtistPage? {
         val parsed = ArtistParser.parse(id, artistPage(id)) ?: return null
         val songs = parsed.songsPlaylistId?.let { playlistId ->

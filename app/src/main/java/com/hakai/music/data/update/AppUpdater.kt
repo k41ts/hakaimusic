@@ -136,8 +136,12 @@ class AppUpdater @Inject constructor(
         }
     }
 
+    /** Puts the dialog up; first asks GitHub again when this process has not seen the release yet. */
     fun showPrompt() {
-        _prompt.value = true
+        when (_state.value) {
+            is UpdateState.Available, is UpdateState.Downloading, is UpdateState.Ready -> _prompt.value = true
+            else -> checkNow()
+        }
     }
 
     /** "Later": the dialog stays away for this version, and comes back for the next one. */
@@ -226,6 +230,21 @@ class AppUpdater @Inject constructor(
         }
     }
 
+    /**
+     * For the background check: a newer release the user has neither put off with "Later" nor
+     * been told about yet, and marks it told. Null when there is nothing new to say.
+     */
+    suspend fun newReleaseToAnnounce(): AppRelease? {
+        val release = fetchNewer() ?: return null
+        settingDao.put(SettingEntity(KEY_LAST_CHECK, clock.nowMillis().toString()))
+        _state.value = UpdateState.Available(release)
+        val dismissed = settingDao.get(KEY_DISMISSED)?.toIntOrNull() ?: 0
+        val announced = settingDao.get(KEY_ANNOUNCED)?.toIntOrNull() ?: 0
+        if (release.versionCode <= maxOf(dismissed, announced)) return null
+        settingDao.put(SettingEntity(KEY_ANNOUNCED, release.versionCode.toString()))
+        return release
+    }
+
     /** The newest release, if it is newer than this install; null when this is already the newest. */
     private suspend fun fetchNewer(): AppRelease? = withContext(ioDispatcher) {
         val request = Request.Builder()
@@ -306,6 +325,7 @@ class AppUpdater @Inject constructor(
     private companion object {
         const val KEY_LAST_CHECK = "update_last_check"
         const val KEY_DISMISSED = "update_dismissed_version"
+        const val KEY_ANNOUNCED = "update_announced_version"
         const val AUTO_CHECK_INTERVAL_MS = 6L * 60 * 60 * 1000
         const val UPDATE_DIR = "updates"
         const val APK_MIME = "application/vnd.android.package-archive"

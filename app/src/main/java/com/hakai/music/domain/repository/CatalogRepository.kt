@@ -2,6 +2,8 @@ package com.hakai.music.domain.repository
 
 import com.hakai.music.domain.model.ArtistPage
 import com.hakai.music.domain.model.Channel
+import com.hakai.music.domain.model.ExplorePage
+import com.hakai.music.domain.model.MoodPage
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.domain.model.SearchPage
@@ -27,6 +29,10 @@ interface CatalogRepository {
 
     /** The artist page for a channel, or null when the channel is not an artist's. */
     suspend fun getArtist(id: String): ArtistPage? = null
+
+    suspend fun explore(): ExplorePage? = null
+
+    suspend fun mood(params: String): MoodPage? = null
 
     /** The artist's own photo, as YouTube Music shows it; null when there is none or it failed. */
     suspend fun artistPhoto(channelId: String?, name: String): String? = null

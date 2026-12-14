@@ -42,6 +42,8 @@ import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.presentation.components.HakaiBottomBar
 import com.hakai.music.presentation.components.MiniPlayer
 import com.hakai.music.presentation.navigation.ChannelRoute
+import com.hakai.music.presentation.navigation.MoodRoute
+import com.hakai.music.presentation.screens.mood.MoodScreen
 import com.hakai.music.presentation.navigation.DownloadsRoute
 import com.hakai.music.presentation.navigation.HomeRoute
 import com.hakai.music.presentation.navigation.LibraryRoute
@@ -163,6 +165,20 @@ fun HakaiApp(
                         SearchScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onSubmit = { query, filter -> navController.navigate(SearchResultsRoute(query, filter.name)) },
+                            onPlayTrack = playbackViewModel::playWithRecommendations,
+                            onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
+                            onArtistClick = { id -> navController.navigate(ChannelRoute(id)) },
+                            onMoodClick = { mood -> navController.navigate(MoodRoute(mood.params, mood.title)) },
+                        )
+                    }
+
+                    composable<MoodRoute> { entry ->
+                        val route = entry.toRoute<MoodRoute>()
+                        MoodScreen(
+                            params = route.params,
+                            title = route.title,
+                            onBack = navController::popBackStack,
+                            onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
                         )
                     }
 

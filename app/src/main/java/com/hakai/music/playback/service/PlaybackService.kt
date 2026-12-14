@@ -29,6 +29,7 @@ import com.hakai.music.playback.engines.ResolvingStreamDataSourceFactory
 import com.hakai.music.playback.focus.PlaybackFocusController
 import com.hakai.music.playback.loudness.VolumeController
 import com.hakai.music.source.api.StreamResolver
+import com.hakai.music.widget.PlayerWidgetUpdater
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,7 @@ class PlaybackService : MediaLibraryService() {
     private var focusController: PlaybackFocusController? = null
     private var volumeController: VolumeController? = null
     private var networkRecovery: NetworkRecovery? = null
+    private var widgetUpdater: PlayerWidgetUpdater? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -125,6 +127,11 @@ class PlaybackService : MediaLibraryService() {
         focusController = focus
         focus.attach(exoPlayer)
 
+        // The home-screen widget follows whatever is making sound, like the policies above.
+        val widget = PlayerWidgetUpdater(this)
+        widgetUpdater = widget
+        widget.attach(exoPlayer)
+
         playerManager = PlayerManager(
             exoPlayer = exoPlayer,
             webViewHost = webViewHost,
@@ -136,6 +143,7 @@ class PlaybackService : MediaLibraryService() {
                 // sound, so both follow the swap.
                 focus.attach(swapped)
                 volume.attach(swapped)
+                widget.attach(swapped)
             },
         )
 
@@ -170,6 +178,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        widgetUpdater?.release()
+        widgetUpdater = null
         networkRecovery?.release()
         networkRecovery = null
         focusController?.release()

@@ -15,14 +15,14 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 const get = (node: unknown, ...path: (string | number)[]): unknown =>
   path.reduce<unknown>((at, key) => (isObj(at) || Array.isArray(at) ? (at as Record<string | number, unknown>)[key] : undefined), node)
 
-function text(node: unknown): string | null {
+export function text(node: unknown): string | null {
   const runs = get(node, 'runs')
   if (!Array.isArray(runs)) return null
   const joined = runs.map((run) => (isObj(run) && typeof run.text === 'string' ? run.text : '')).join('').trim()
   return joined || null
 }
 
-function lastThumbnail(node: unknown, depth = 0): string | null {
+export function lastThumbnail(node: unknown, depth = 0): string | null {
   if (depth > 8 || !(isObj(node) || Array.isArray(node))) return null
   if (isObj(node) && Array.isArray(node.thumbnails)) {
     const last = node.thumbnails.filter(isObj).at(-1)
@@ -55,7 +55,7 @@ function sized(url: string, width: number, height: number): string {
   return `${url.replace(/=[^/=]*$/, '')}=w${width}-h${height}-p-l90-rj`
 }
 
-function release(item: Obj, shelfKind: string): ArtistRelease | null {
+export function release(item: Obj, shelfKind: string): ArtistRelease | null {
   const title = text(item.title)
   const playlistId = findAll(item.thumbnailOverlay, 'playlistId').find((v): v is string => typeof v === 'string')
   if (!title || !playlistId) return null
@@ -67,7 +67,7 @@ function release(item: Obj, shelfKind: string): ArtistRelease | null {
   return { playlistId, title, kind, year: subtitle.match(YEAR)?.[0] ?? null, thumbnailUrl: thumb ? squareArt(thumb) : null }
 }
 
-function playlist(item: Obj): PlaylistSummary | null {
+export function playlist(item: Obj): PlaylistSummary | null {
   const title = text(item.title)
   const browseId = get(item, 'navigationEndpoint', 'browseEndpoint', 'browseId')
   if (!title || typeof browseId !== 'string' || !browseId.startsWith('VL')) return null
@@ -82,7 +82,7 @@ function playlist(item: Obj): PlaylistSummary | null {
   }
 }
 
-function relatedArtist(item: Obj): ArtistSummary | null {
+export function relatedArtist(item: Obj): ArtistSummary | null {
   const name = text(item.title)
   const id = get(item, 'navigationEndpoint', 'browseEndpoint', 'browseId')
   if (!name || typeof id !== 'string' || !/^UC[\w-]{22}$/.test(id)) return null
@@ -90,7 +90,7 @@ function relatedArtist(item: Obj): ArtistSummary | null {
   return { id, name, photoUrl: thumb && PERSON_PHOTO.test(thumb) ? sized(thumb, 320, 320) : thumb, audience: text(item.subtitle) }
 }
 
-function video(item: Obj, artist: { id: string; name: string }): Track | null {
+export function video(item: Obj, artist: { id: string; name: string }): Track | null {
   const title = text(item.title)
   const id = get(item, 'navigationEndpoint', 'watchEndpoint', 'videoId')
   if (!title || typeof id !== 'string') return null

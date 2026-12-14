@@ -45,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hakai.music.R
+import com.hakai.music.domain.model.Mood
 import com.hakai.music.domain.model.SearchFilter
+import com.hakai.music.domain.model.Track
 import com.hakai.music.presentation.components.FilterChipRow
 import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.theme.HakaiTheme
@@ -54,6 +56,10 @@ import com.hakai.music.presentation.theme.HakaiTheme
 fun SearchScreen(
     contentPadding: PaddingValues,
     onSubmit: (String, SearchFilter) -> Unit,
+    onPlayTrack: (Track) -> Unit = {},
+    onPlaylistClick: (String) -> Unit = {},
+    onArtistClick: (String) -> Unit = {},
+    onMoodClick: (Mood) -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -61,8 +67,10 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    val explore by viewModel.explore.collectAsStateWithLifecycle()
+    var allMoods by rememberSaveable { mutableStateOf(false) }
+    // The field is not focused on arrival: with nothing typed the page is Browse all, which the
+    // keyboard would cover. A tap on the field brings it up.
 
     fun submit(raw: String) {
         val trimmed = raw.trim()
@@ -127,20 +135,28 @@ fun SearchScreen(
 
         // Recents belong to an empty field; once the user is typing, suggestions take the space.
         if (query.isBlank()) {
-            if (recentSearches.isNotEmpty()) {
-                SectionHeader(
-                    title = stringResource(R.string.search_recent),
-                    actionLabel = stringResource(R.string.search_clear_all),
-                    onActionClick = viewModel::clearSearchHistory,
-                )
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(recentSearches, key = { it.id }) { entry ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                if (recentSearches.isNotEmpty()) {
+                    item(key = "recent-title") {
+                        SectionHeader(
+                            title = stringResource(R.string.search_recent),
+                            actionLabel = stringResource(R.string.search_clear_all),
+                            onActionClick = viewModel::clearSearchHistory,
+                        )
+                    }
+                    items(recentSearches, key = { "recent-${it.id}" }) { entry ->
                         RecentSearchRow(
                             query = entry.query,
                             onClick = { submit(entry.query) },
                             onDelete = { viewModel.deleteSearch(entry.id) },
                         )
                     }
+                }
+                explore?.let { page ->
+                    browseAll(page, onPlayTrack, onPlaylistClick, onArtistClick, onMoodClick, allMoods) { allMoods = !allMoods }
                 }
             }
         } else {

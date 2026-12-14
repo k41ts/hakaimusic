@@ -312,3 +312,55 @@ export async function searchArtists(query: string, max = 3): Promise<ChannelSumm
   visit(raw)
   return found
 }
+
+/** The first string under [key] anywhere below [node] that [accept] takes. */
+function findString(node: unknown, key: string, accept: (value: string) => boolean): string | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findString(child, key, accept)
+      if (found) return found
+    }
+    return null
+  }
+  if (!isObj(node)) return null
+  const own = node[key]
+  if (typeof own === 'string' && accept(own)) return own
+  for (const value of Object.values(node)) {
+    const found = findString(value, key, accept)
+    if (found) return found
+  }
+  return null
+}
+
+function findObject(node: unknown, key: string): Obj | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findObject(child, key)
+      if (found) return found
+    }
+    return null
+  }
+  if (!isObj(node)) return null
+  if (isObj(node[key])) return node[key] as Obj
+  for (const value of Object.values(node)) {
+    const found = findObject(value, key)
+    if (found) return found
+  }
+  return null
+}
+
+/**
+ * The words YouTube Music shows on its Lyrics tab for this video, and their source ("LyricFind").
+ * They belong to the video, so nothing has to be matched; they are not timed. Null when the video
+ * has no Lyrics tab.
+ */
+export async function videoLyrics(videoId: string): Promise<{ text: string; source: string | null } | null> {
+  const next = await music('next', { videoId })
+  const browseId = findString(next, 'browseId', (id) => id.startsWith('MPLY'))
+  if (!browseId) return null
+  const shelf = findObject(await music('browse', { browseId }), 'musicDescriptionShelfRenderer')
+  const text = runsOf(shelf?.description).map((run) => run.text ?? '').join('').replace(/\r/g, '').trim()
+  if (!text) return null
+  const footer = runsOf(shelf?.footer).map((run) => run.text ?? '').join('').replace(/^Source:\s*/, '').trim()
+  return { text, source: footer || null }
+}

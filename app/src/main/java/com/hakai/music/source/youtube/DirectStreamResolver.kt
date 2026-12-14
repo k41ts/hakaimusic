@@ -11,7 +11,15 @@ import com.hakai.music.core.util.Clock
 import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
 import com.hakai.music.source.api.StreamResolver
+import com.hakai.music.di.IoDispatcher
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -33,7 +41,15 @@ class DirectStreamResolver @Inject constructor(
     private val innerTubeClient: InnerTubeClient,
     private val preferences: UserPreferences,
     private val clock: Clock,
+    private val okHttpClient: OkHttpClient,
+    @param:IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : StreamResolver {
+
+    /**
+     * Identities YouTube just refused, until when. They go to the back of the walk for a while, so
+     * the next songs do not each wait on the same refusal; they are still tried after the rest.
+     */
+    private val restingUntil = ConcurrentHashMap<InnerTubeClient.StreamingClient, Long>()
 
     private val lock = Mutex()
     private val cache = LinkedHashMap<String, ResolvedStream>()
@@ -106,7 +122,9 @@ class DirectStreamResolver @Inject constructor(
         purpose: ResolvePurpose,
     ): Pair<InnerTubeClient.StreamingClient, StreamFormat> {
         var lastError: AppError? = null
-        for (client in InnerTubeClient.StreamingClient.entries) {
+        val now = clock.nowMillis()
+        val (resting, ready) = InnerTubeClient.StreamingClient.entries.partition { (restingUntil[it] ?: 0L) > now }
+        for (client in ready + resting) {
             val response = try {
                 innerTubeClient.playerForStreaming(trackId, client)
             } catch (failure: AppException) {
@@ -147,12 +165,45 @@ class DirectStreamResolver @Inject constructor(
             )
             val picked = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
             if (picked != null) {
+                // A URL can be handed out and still refused when it is opened. One byte asked for
+                // here finds that out before the player does, while another identity can still
+                // be tried.
+                if (!opens(picked.url, client)) {
+                    restingUntil[client] = clock.nowMillis() + REST_MS
+                    lastError = noFormatError(purpose)
+                    PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "client=$client url refused")
+                    continue
+                }
+                restingUntil.remove(client)
                 TrackLoudness.record(trackId, PlayerResponseParser.loudnessDb(response))
                 return client to picked
             }
             lastError = noFormatError(purpose)
         }
         throw AppException(lastError ?: noFormatError(purpose))
+    }
+
+    /**
+     * Whether the URL serves its first byte as [client]. Only a refusal says no: a network hiccup
+     * here is not the URL's fault, and the player retries those on its own.
+     */
+    private suspend fun opens(url: String, client: InnerTubeClient.StreamingClient): Boolean = withContext(ioDispatcher) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", client.userAgent)
+            .header("Range", "bytes=0-0")
+            .build()
+        try {
+            probeClient.newCall(request).execute().use { response -> response.code !in REFUSED }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private val probeClient by lazy {
+        okHttpClient.newBuilder().cache(null).callTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS).build()
     }
 
     private fun noFormatError(purpose: ResolvePurpose): AppError =
@@ -166,5 +217,8 @@ class DirectStreamResolver @Inject constructor(
         const val VIDEO_ID_LENGTH = 11
         const val EXPIRY_GUARD_MS = 60_000L
         const val CACHE_ENTRIES = 32
+        const val REST_MS = 20L * 60 * 1000
+        const val PROBE_TIMEOUT_S = 6L
+        val REFUSED = setOf(401, 403, 410, 429)
     }
 }
