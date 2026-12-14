@@ -110,7 +110,17 @@ class RoomLibraryRepository @Inject constructor(
         listeningEventDao.deleteBefore(clock.nowMillis() - EVENT_RETENTION_MS)
     }
 
+    /** When recommendations were last reset, here or on another device; 0 when never. */
+    private fun observeTasteResetAt(): Flow<Long> =
+        settingDao.observe(RoomRecommendationFeedbackRepository.TASTE_RESET_AT_KEY)
+            .map { it?.toLongOrNull() ?: 0L }
+
     override fun observeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>> =
+        combine(observeWholeListeningLog(sinceMillis), observeTasteResetAt()) { records, resetAt ->
+            records.filter { it.event.startedAtMillis >= resetAt }
+        }
+
+    override fun observeWholeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>> =
         listeningEventDao.observeSince(sinceMillis)
             .map { rows ->
                 rows.map { row ->
@@ -128,7 +138,10 @@ class RoomLibraryRepository @Inject constructor(
             .flowOn(ioDispatcher)
 
     override fun observeTopDaily(limit: Int): Flow<List<Track>> =
-        listeningEventDao.observeSince(clock.nowMillis() - TopDailyRanker.WINDOW_MS)
+        combine(
+            listeningEventDao.observeSince(clock.nowMillis() - TopDailyRanker.WINDOW_MS),
+            observeTasteResetAt(),
+        ) { all, resetAt -> all.filter { it.startedAt >= resetAt } }
             .map { rows ->
                 TopDailyRanker.rank(
                     events = rows.map {
@@ -322,6 +335,7 @@ class RoomLibraryRepository @Inject constructor(
         const val SEARCH_HISTORY_LIMIT = 200
 
         /** Two ranking windows of log. Older events can no longer influence any score. */
-        const val EVENT_RETENTION_MS = TopDailyRanker.WINDOW_MS * 2
+        /** A little over a year, so the yearly Wrapped has the whole year to count. */
+        const val EVENT_RETENTION_MS = 400L * 24 * 60 * 60 * 1000
     }
 }

@@ -11,6 +11,7 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/', label: 'Home', icon: 'home' },
   { to: '/search', label: 'Search', icon: 'search' },
   { to: '/library', label: 'Library', icon: 'library' },
+  { to: '/wrapped', label: 'Wrapped', icon: 'wrapped' },
 ]
 
 export async function newPlaylist(create: (title: string) => Promise<unknown>) {

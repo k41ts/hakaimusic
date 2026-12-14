@@ -5,6 +5,7 @@ import { useCoverAccent } from './lib/coverHue.ts'
 import { DialogHost } from './state/dialog.tsx'
 import { NowPlaying, PlayerBar } from './components/Player.tsx'
 import { Library, RemoteCollectionPage, UserPlaylistPage } from './pages/Collections.tsx'
+import { WrappedPage } from './pages/Wrapped.tsx'
 import { Home } from './pages/Home.tsx'
 import { Search } from './pages/Search.tsx'
 import { usePlayer } from './state/player.tsx'
@@ -29,6 +30,7 @@ export function App() {
           <Route path="/" element={<Home />} />
           <Route path="/search" element={<Search />} />
           <Route path="/library" element={<Library />} />
+          <Route path="/wrapped" element={<WrappedPage />} />
           <Route path="/playlist/:id" element={<UserPlaylistPage />} />
           <Route path="/yt-playlist/:id" element={<RemoteCollectionPage type="playlist" />} />
           <Route path="/channel/:id" element={<RemoteCollectionPage type="channel" />} />

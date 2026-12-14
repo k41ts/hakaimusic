@@ -2,7 +2,6 @@ package com.hakai.music.data.repository
 
 import com.hakai.music.core.util.Clock
 import com.hakai.music.data.local.dao.CandidatePoolDao
-import com.hakai.music.data.local.dao.ListeningEventDao
 import com.hakai.music.data.local.dao.NotInterestedDao
 import com.hakai.music.data.local.dao.SettingDao
 import com.hakai.music.data.local.entity.SettingEntity
@@ -27,7 +26,6 @@ import kotlinx.coroutines.withContext
 class RoomRecommendationFeedbackRepository @Inject constructor(
     private val notInterestedDao: NotInterestedDao,
     private val deletionDao: DeletionDao,
-    private val listeningEventDao: ListeningEventDao,
     private val candidatePoolDao: CandidatePoolDao,
     private val settingDao: SettingDao,
     private val clock: Clock,
@@ -41,9 +39,8 @@ class RoomRecommendationFeedbackRepository @Inject constructor(
 
     override suspend fun resetTaste() = withContext(ioDispatcher) {
         val now = clock.nowMillis()
-        // Written first: if the wipe below is interrupted, the next sync still applies the reset.
+        // The listening log itself stays, for Wrapped; the profile reads only what came after this.
         settingDao.put(SettingEntity(TASTE_RESET_AT_KEY, now.toString()))
-        listeningEventDao.deleteBefore(now + 1)
         notInterestedDao.deleteAll()
         // The stored pool was fetched for the old taste; Home rebuilds it from the fresh start.
         candidatePoolDao.clear()

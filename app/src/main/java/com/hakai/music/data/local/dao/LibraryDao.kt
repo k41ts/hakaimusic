@@ -326,6 +326,9 @@ interface SettingDao {
     @Query("SELECT value FROM settings WHERE key = :key")
     suspend fun get(key: String): String?
 
+    @Query("SELECT value FROM settings WHERE key = :key")
+    fun observe(key: String): Flow<String?>
+
     @Upsert
     suspend fun put(setting: SettingEntity)
 }

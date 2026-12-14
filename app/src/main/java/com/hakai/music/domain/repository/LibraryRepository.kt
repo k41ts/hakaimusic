@@ -36,6 +36,12 @@ interface LibraryRepository {
      */
     fun observeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>>
 
+    /**
+     * Everything played since [sinceMillis], including what a recommendations reset told the
+     * taste profile to forget. Wrapped counts what was actually heard.
+     */
+    fun observeWholeListeningLog(sinceMillis: Long): Flow<List<ListeningRecord>>
+
     /** The locally ranked Top Daily row. Empty until there is enough listening to rank. */
     fun observeTopDaily(limit: Int): Flow<List<Track>>
 

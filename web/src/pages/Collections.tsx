@@ -193,7 +193,7 @@ function TasteReset() {
 
   const reset = async () => {
     const sure = await askConfirm('Reset your recommendations?', {
-      body: 'This deletes your listening history and every song you marked “Not interested”. Home and Up next start from scratch. Your playlists stay. Your phone forgets its history too the next time it syncs.',
+      body: 'Home and Up next forget what you’ve played and every song you marked “Not interested”, here and on your phone after its next sync. Your playlists and your Wrapped stay.',
       action: 'Reset',
     })
     if (!sure) return

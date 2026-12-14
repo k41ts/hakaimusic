@@ -20,6 +20,7 @@ import com.hakai.music.data.local.entity.DeletionEntity
 import com.hakai.music.data.local.entity.ListeningEventEntity
 import com.hakai.music.data.local.entity.NotInterestedEntity
 import com.hakai.music.data.local.entity.PlaylistEntity
+import com.hakai.music.data.local.entity.SettingEntity
 import com.hakai.music.data.local.entity.TrackEntity
 import com.hakai.music.di.IoDispatcher
 import com.hakai.music.domain.model.TrackSource
@@ -130,11 +131,14 @@ class DefaultCloudSyncRepository @Inject constructor(
         val localResetAt = settingDao.get(RoomRecommendationFeedbackRepository.TASTE_RESET_AT_KEY)
             ?.toLongOrNull() ?: 0L
         if (localResetAt > remoteResetAt) remote.writeTasteResetAt(uid, localResetAt)
-        val resetAt = maxOf(remoteResetAt, localResetAt)
-        if (resetAt > 0L) {
-            listeningEventDao.deleteBefore(resetAt)
-            notInterestedDao.deleteBefore(resetAt)
+        if (remoteResetAt > localResetAt) {
+            settingDao.put(
+                SettingEntity(RoomRecommendationFeedbackRepository.TASTE_RESET_AT_KEY, remoteResetAt.toString()),
+            )
         }
+        val resetAt = maxOf(remoteResetAt, localResetAt)
+        // Listening before the reset stays for Wrapped; the taste profile skips it by itself.
+        if (resetAt > 0L) notInterestedDao.deleteBefore(resetAt)
 
         val deletedLocally = deletionDao.idsOfType(FirestoreUserDataSource.TYPE_PLAYLIST).toSet()
         remote.playlists(uid).forEach { cloud ->
@@ -144,7 +148,7 @@ class DefaultCloudSyncRepository @Inject constructor(
             applyPlaylist(cloud)
         }
 
-        val cloudEvents = remote.listeningEvents(uid, EVENT_PULL_LIMIT).filter { it.startedAt >= resetAt }
+        val cloudEvents = remote.listeningEvents(uid, EVENT_PULL_LIMIT)
         // The track has to exist before the event that points at it: the log is foreign-keyed to
         // it, and an insert for a missing track is an error rather than a skipped row.
         trackDao.upsertAll(cloudEvents.mapNotNull { it.track?.toEntity() })

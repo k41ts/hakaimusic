@@ -22,6 +22,7 @@ import {
   orderBy,
   query,
   setDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore'
@@ -161,6 +162,30 @@ export function watchListening(uid: string, onChange: (events: ListeningEvent[])
   )
 }
 
+/** Most events one Wrapped reads: a year of heavy listening, capped to bound the read. */
+const WRAPPED_LIMIT = 6000
+
+/** Every play since `since`, oldest first, for Wrapped. Unlike the live watch, it is not capped at 500. */
+export async function loadListening(uid: string, since: number): Promise<ListeningEvent[]> {
+  const snapshot = await getDocs(
+    query(col(uid, 'listeningEvents'), where('startedAt', '>=', since), orderBy('startedAt', 'asc'), limit(WRAPPED_LIMIT)),
+  )
+  return snapshot.docs.flatMap((document) => {
+    const data = document.data()
+    if (typeof data.trackId !== 'string' || typeof data.startedAt !== 'number') return []
+    return [
+      {
+        id: document.id,
+        trackId: data.trackId,
+        startedAt: data.startedAt,
+        playDurationMs: typeof data.playDurationMs === 'number' ? data.playDurationMs : 0,
+        completed: data.completed === true,
+        track: fromCloudTrack(data.track),
+      },
+    ]
+  })
+}
+
 export async function recordListening(uid: string, track: Track, startedAt: number, playDurationMs: number, completed: boolean) {
   await setDoc(doc(col(uid, 'listeningEvents'), crypto.randomUUID()), {
     trackId: track.id,
@@ -215,21 +240,13 @@ export async function undoNotInterested(uid: string, id: string) {
 const BATCH_SIZE = 400
 
 /**
- * Forgets what the recommendations learned: the whole listening log and every "Not interested"
- * verdict. Feedback also gets tombstones, for phone builds older than the reset marker.
+ * Forgets what the recommendations learned. The listening log stays, because Wrapped counts it;
+ * the marker below makes recommendations skip everything older on the web and on the phone.
+ * Every "Not interested" verdict is removed, with tombstones for phone builds older than the marker.
  */
 export async function resetTaste(uid: string): Promise<void> {
   const database = requireDb()
-  // Written first: even if a delete below fails, nothing older than this counts any more, and the
-  // phone drops its own older history on its next sync.
   await setDoc(doc(database, 'users', uid), { tasteResetAt: Date.now() }, { merge: true })
-  for (;;) {
-    const page = await getDocs(query(col(uid, 'listeningEvents'), limit(BATCH_SIZE)))
-    if (page.empty) break
-    const batch = writeBatch(database)
-    page.docs.forEach((document) => batch.delete(document.ref))
-    await batch.commit()
-  }
   const feedback = (await getDocs(col(uid, 'notInterested'))).docs
   for (let i = 0; i < feedback.length; i += BATCH_SIZE / 2) {
     const batch = writeBatch(database)
