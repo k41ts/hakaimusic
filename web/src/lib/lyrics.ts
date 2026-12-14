@@ -27,6 +27,7 @@ export interface LyricsQuery {
 }
 
 export interface LyricsCandidate {
+  instrumental?: boolean
   title: string
   artist: string | null
   durationMs: number | null
@@ -122,9 +123,15 @@ function plausible(q: LyricsQuery, c: LyricsCandidate): boolean {
   return !isLowQuality(c)
 }
 
-/** The title agreeing is enough; so is the artist when the lengths are all but identical. */
+/**
+ * Whether the sheet is for this song. A title alone is not enough: many songs share one, so the
+ * artist or the length has to agree with it. The artist with a near-identical length is enough on
+ * its own, for a provider that spells the title differently.
+ */
 function identifies(q: LyricsQuery, c: LyricsCandidate): boolean {
-  return alike(q.title, c.title) || (artistsOverlap(q.artist, c.artist) && durationsAgree(q, c))
+  const sameArtist = artistsOverlap(q.artist, c.artist)
+  const sameLength = durationsAgree(q, c)
+  return (alike(q.title, c.title) && (sameArtist || sameLength)) || (sameArtist && sameLength)
 }
 
 function score(q: LyricsQuery, c: LyricsCandidate): number {
@@ -144,9 +151,12 @@ function score(q: LyricsQuery, c: LyricsCandidate): number {
 
 /** The sheet that belongs to the track, or null: most of the catalogue has no lyrics anywhere. */
 export function bestLyrics(q: LyricsQuery, candidates: LyricsCandidate[]): Lyrics | null {
+  // A piano or karaoke version listed as instrumental under this title: the sheets are for the
+  // sung original, and showing them over this recording is wrong.
+  if (candidates.some((c) => c.instrumental && identifies(q, c))) return null
   let best: { c: LyricsCandidate; s: number } | null = null
   for (const c of candidates) {
-    if (!plausible(q, c) || !identifies(q, c)) continue
+    if (c.instrumental || !plausible(q, c) || !identifies(q, c)) continue
     const s = score(q, c)
     if (s > 0 && (!best || s > best.s)) best = { c, s }
   }
@@ -181,9 +191,9 @@ export function lyricsFor(track: Track): Promise<Lyrics | null> {
       bestLyrics(
         query,
         records.flatMap((r) =>
-          r.instrumental || !r.trackName
+          !r.trackName
             ? []
-            : [{ title: r.trackName, artist: r.artistName ?? null, durationMs: r.duration ? r.duration * 1000 : null, plain: r.plainLyrics ?? null, synced: r.syncedLyrics ?? null }],
+            : [{ instrumental: r.instrumental ?? false, title: r.trackName, artist: r.artistName ?? null, durationMs: r.duration ? r.duration * 1000 : null, plain: r.plainLyrics ?? null, synced: r.syncedLyrics ?? null }],
         ),
       ),
     )

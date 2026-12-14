@@ -495,6 +495,8 @@ input[type='range']:hover::-moz-range-thumb, input[type='range']:focus-visible::
 @media (max-width: 1180px) {
   .quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .now-playing { grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; padding: 28px 28px 24px; }
+  /* The top padding is too short here for the header to sit above the tabs: keep it to the left column. */
+  .np-top { right: calc(28px + 320px + 32px); }
   .np-title { font-size: 30px; line-height: 36px; }
 }
 

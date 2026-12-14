@@ -115,13 +115,15 @@ object LyricsMatcher {
      * Scoring alone cannot answer that: a perfectly synced sheet for a different song of the same
      * length out-scores everything on quality and is still wrong. Agreement has to be a gate.
      *
-     * The title agreeing is enough. So is the artist agreeing when the durations are all but
-     * identical — a provider that spells a title differently is common, two songs by one artist
-     * that run to within three seconds of each other much less so.
+     * A title alone is not enough: many songs share one, so the artist or the length has to agree
+     * with it. The artist agreeing with a near-identical length is enough on its own — a provider
+     * that spells a title differently is common, two songs by one artist that run to within three
+     * seconds of each other much less so.
      */
     private fun identifies(query: LyricsQuery, candidate: LyricsCandidate): Boolean {
-        if (alike(query.title, candidate.title)) return true
-        return artistsOverlap(query.artist, candidate.artist) && durationsAgree(query, candidate)
+        val sameArtist = artistsOverlap(query.artist, candidate.artist)
+        val sameLength = durationsAgree(query, candidate)
+        return (alike(query.title, candidate.title) && (sameArtist || sameLength)) || (sameArtist && sameLength)
     }
 
     private fun durationsAgree(query: LyricsQuery, candidate: LyricsCandidate): Boolean {

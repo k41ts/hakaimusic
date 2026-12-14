@@ -27,6 +27,15 @@ const AUTOPLAY_AHEAD = 10
 
 export type Repeat = 'off' | 'all' | 'one'
 
+function shuffled<T>(items: T[]): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out
+}
+
 export interface QueueItem {
   track: Track
   /** Stable per entry, so the same song queued twice is two rows. */
@@ -130,6 +139,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [muted, setMuted] = useState(false)
   const [repeat, setRepeat] = useState<Repeat>('off')
   const [shuffle, setShuffle] = useState(false)
+  // Shuffle reorders what is still to come, so Up next shows the real order. These are the keys of
+  // the songs in the order they had before, to put them back when shuffle goes off.
+  const unshuffled = useRef<string[]>([])
   const [autoplay, setAutoplay] = useState(true)
   const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState<Panel>('up-next')
@@ -238,7 +250,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // --- Queue movement ----------------------------------------------------------------------------
   const advance = useCallback(
     (direction: 1 | -1, fromEnd: boolean) => {
-      const { queue: q, index: i, repeat: r, shuffle: s } = live.current
+      const { queue: q, index: i, repeat: r } = live.current
       if (q.length === 0) return
       if (fromEnd && r === 'one') {
         const engineNow = getEngine(active.current)
@@ -246,13 +258,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         engineNow?.play()
         return
       }
-      let next: number
-      if (s && direction === 1 && q.length > 1) {
-        do next = Math.floor(Math.random() * q.length)
-        while (next === i)
-      } else {
-        next = i + direction
-      }
+      let next = i + direction
       if (next >= q.length) {
         if (r === 'all') next = 0
         else {
@@ -591,8 +597,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       shouldPlay.current = true
       loadedId.current = null
       radioSeed.current = null
-      setQueue(wrap(tracks))
-      setIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)))
+      const items = wrap(tracks)
+      const start = Math.max(0, Math.min(startIndex, tracks.length - 1))
+      if (live.current.shuffle) {
+        // The chosen song first, the rest in a new order.
+        unshuffled.current = items.map((item) => item.key)
+        setQueue([items[start], ...shuffled(items.filter((_, at) => at !== start))])
+        setIndex(0)
+      } else {
+        setQueue(items)
+        setIndex(start)
+      }
     },
     playRadio: (track) => {
       flushListening(false)
@@ -654,7 +669,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setMuted(!muted)
     },
     cycleRepeat: () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
-    toggleShuffle: () => setShuffle((s) => !s),
+    toggleShuffle: () => {
+      const { queue: q, index: i, shuffle: on } = live.current
+      const played = q.slice(0, i + 1)
+      const upcoming = q.slice(i + 1)
+      if (!on) {
+        unshuffled.current = q.map((item) => item.key)
+        setQueue([...played, ...shuffled(upcoming)])
+      } else {
+        const rank = new Map(unshuffled.current.map((key, at) => [key, at]))
+        // Songs added while shuffled keep their place after the ones that were there before.
+        const before = (item: QueueItem) => rank.get(item.key) ?? Infinity
+        setQueue([...played, ...upcoming.map((item, at) => ({ item, at })).sort((a, b) => before(a.item) - before(b.item) || a.at - b.at).map(({ item }) => item)])
+      }
+      setShuffle(!on)
+    },
     setAutoplay,
     setAllowEmbed: (on) => {
       localStorage.setItem(EMBED_KEY, on ? '1' : '0')

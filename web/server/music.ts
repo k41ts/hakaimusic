@@ -229,3 +229,40 @@ export async function artistPhoto(id: string | null, name: string | null): Promi
   const page = await artistPagePhoto(found)
   return { id: found, photoUrl: page.photoUrl }
 }
+
+/** The browseId of the artist page's "Top songs" shelf link: a playlist of all their songs. */
+function songsPlaylist(node: unknown): string | null {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = songsPlaylist(item)
+      if (found) return found
+    }
+    return null
+  }
+  if (!isObj(node)) return null
+  const shelf = node.musicShelfRenderer
+  if (isObj(shelf)) {
+    const endpoint = (shelf.bottomEndpoint as Obj | undefined)?.browseEndpoint as Obj | undefined
+    const id = endpoint?.browseId
+    if (typeof id === 'string' && id.startsWith('VL')) return id
+  }
+  for (const value of Object.values(node)) {
+    const found = songsPlaylist(value)
+    if (found) return found
+  }
+  return null
+}
+
+/**
+ * An artist's songs from their YouTube Music page. Topic channels have no Videos tab, so this is
+ * where their music is: the whole songs list when the page links one, else the top songs it shows.
+ */
+export async function artistSongs(id: string): Promise<Track[]> {
+  const page = await music('browse', { browseId: id })
+  const playlist = songsPlaylist(page)
+  if (playlist) {
+    const songs = parseMusicTracks(await music('browse', { browseId: playlist }))
+    if (songs.length) return songs
+  }
+  return parseMusicTracks(page)
+}

@@ -172,6 +172,30 @@ function parseLockup(renderer: Obj): Track | null {
   }
 }
 
+/** A playlist in the lockup shape YouTube now uses for playlist search results. */
+function parseLockupPlaylist(renderer: Obj): PlaylistSummary | null {
+  if (!str(renderer, 'contentType')?.includes('PLAYLIST')) return null
+  const id = str(renderer, 'contentId')
+  const metadata = findFirst(renderer, 'lockupMetadataViewModel')
+  const title = metadata && isObj(metadata.title) ? str(metadata.title, 'content') : null
+  if (!id || !title) return null
+  let author: string | null = null
+  const rows = findFirst(metadata!, 'contentMetadataViewModel')?.metadataRows
+  if (Array.isArray(rows) && isObj(rows[0]) && Array.isArray(rows[0].metadataParts)) {
+    const part = rows[0].metadataParts[0]
+    if (isObj(part) && isObj(part.text)) author = str(part.text, 'content')?.trim() || null
+  }
+  const badge = findFirst(renderer, 'thumbnailBadgeViewModel')
+  const count = badge ? str(badge, 'text') : null
+  return {
+    id,
+    title,
+    author,
+    thumbnailUrl: lockupThumbnail(renderer),
+    trackCount: count ? Number(count.replace(/\D/g, '')) || null : null,
+  }
+}
+
 function parsePlaylist(renderer: Obj): PlaylistSummary | null {
   const id = str(renderer, 'playlistId')
   const title = text(renderer, 'title')
@@ -219,7 +243,9 @@ export function parseResults(root: Obj): SearchResult[] {
       if (track) result = { kind: 'track', track }
     } else if (key === 'lockupViewModel') {
       const track = parseLockup(value)
+      const playlist = track ? null : parseLockupPlaylist(value)
       if (track) result = { kind: 'track', track }
+      else if (playlist) result = { kind: 'playlist', playlist }
     } else if (key === 'playlistRenderer' || key === 'gridPlaylistRenderer') {
       const playlist = parsePlaylist(value)
       if (playlist) result = { kind: 'playlist', playlist }

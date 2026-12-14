@@ -3,7 +3,7 @@
  * `api/yt.ts` and the Vite dev middleware, so local and deployed behave the same.
  */
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
-import { artistPhoto, MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
+import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
@@ -103,10 +103,16 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
         : await innertube('browse', { browseId })
       const collection: RemoteCollection = {
         id,
-        title: continuation ? null : headerTitle(raw),
+        // "Tulus - Topic" is YouTube's name for the channel it makes for an artist's releases.
+        title: continuation ? null : (headerTitle(raw)?.replace(/\s+-\s+Topic$/, '') ?? null),
         thumbnailUrl: continuation ? null : headerThumbnail(raw),
         tracks: parseTracks(raw),
         continuation: findContinuation(raw),
+      }
+      if (!continuation && collection.tracks.length === 0) {
+        // A Topic channel has no Videos tab: its songs are on the artist's YouTube Music page.
+        collection.tracks = await artistSongs(id).catch(() => [])
+        collection.continuation = null
       }
       return { body: collection, maxAge: 1800 }
     }
@@ -124,10 +130,16 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
         : await innertube('browse', { browseId: id, params: CHANNEL_VIDEOS_PARAMS })
       const collection: RemoteCollection = {
         id,
-        title: continuation ? null : headerTitle(raw),
+        // "Tulus - Topic" is YouTube's name for the channel it makes for an artist's releases.
+        title: continuation ? null : (headerTitle(raw)?.replace(/\s+-\s+Topic$/, '') ?? null),
         thumbnailUrl: continuation ? null : headerThumbnail(raw),
         tracks: parseTracks(raw),
         continuation: findContinuation(raw),
+      }
+      if (!continuation && collection.tracks.length === 0) {
+        // A Topic channel has no Videos tab: its songs are on the artist's YouTube Music page.
+        collection.tracks = await artistSongs(id).catch(() => [])
+        collection.continuation = null
       }
       return { body: collection, maxAge: 1800 }
     }

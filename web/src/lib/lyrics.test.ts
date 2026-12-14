@@ -31,6 +31,15 @@ describe('bestLyrics', () => {
     expect(bestLyrics(query, [{ ...base, title: 'Karma Police', durationMs: 55_000 }])).toBeNull()
   })
 
+  it('rejects a song of the same name by someone else', () => {
+    expect(bestLyrics(query, [{ ...base, artist: 'Someone Else', durationMs: 66_000 }])).toBeNull()
+    expect(bestLyrics({ ...query, durationMs: null }, [{ ...base, artist: 'Someone Else' }])).toBeNull()
+  })
+
+  it('shows nothing over a recording listed as instrumental', () => {
+    expect(bestLyrics(query, [{ ...base, instrumental: true, plain: null, synced: null }, base])).toBeNull()
+  })
+
   it('prefers a full sheet over a stub that stops early', () => {
     const stub = { ...base, synced: sheet(10), plain: null }
     const full = { ...base, title: 'Creep (Remastered)', synced: sheet(55) }

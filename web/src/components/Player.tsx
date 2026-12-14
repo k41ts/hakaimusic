@@ -29,17 +29,19 @@ function LyricsPanel({ track }: { track: Track }) {
   const at = lyrics?.synced ? activeLine(lyrics.lines, player.position * 1000) : -1
 
   useEffect(() => {
-    const line = box.current?.children[at] as HTMLElement | undefined
-    if (!line) return
     // Scroll only the panel the lyrics sit in: scrollIntoView would move the page behind it too.
-    let scroller = line.parentElement
+    let scroller: HTMLElement | null = box.current
     while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
     if (!scroller) return
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const line = box.current?.children[at] as HTMLElement | undefined
+    // Before the first line, the sheet starts at its top. This also undoes a jump made while the
+    // player still reported the previous song's position for a moment after the change.
+    if (!line) return void scroller.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' })
     const view = scroller.getBoundingClientRect()
     const rect = line.getBoundingClientRect()
-    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     scroller.scrollBy({ top: rect.top - view.top - view.height / 2 + rect.height / 2, behavior: calm ? 'auto' : 'smooth' })
-  }, [at])
+  }, [at, lyrics])
 
   if (lyrics === undefined) return <p className="np-empty">Looking for lyrics…</p>
   if (lyrics === null) return <p className="np-empty">No lyrics found for this song.</p>
@@ -243,6 +245,13 @@ export function NowPlaying() {
   const upcoming = player.queue.slice(player.index + 1)
   const startTimes = useStartTimes(upcoming.map((item) => item.track.durationMs))
   const { expanded, setExpanded } = player
+  const side = useRef<HTMLDivElement>(null)
+
+  // The tabs share one scrolling column: a new song or another tab starts at its top, not where
+  // the last song's lyrics had scrolled to.
+  useEffect(() => {
+    side.current?.scrollTo({ top: 0 })
+  }, [track?.id, tab])
 
   useEffect(() => {
     if (!expanded) return
@@ -309,7 +318,7 @@ export function NowPlaying() {
       )}
       </div>
 
-      <div className="np-side">
+      <div className="np-side" ref={side}>
       <div className="np-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'up-next'} onClick={() => setTab('up-next')}>
           Up next{upcoming.length > 0 && <span className="tab-count num">{upcoming.length}</span>}
