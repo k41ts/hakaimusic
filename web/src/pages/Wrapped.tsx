@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Cover, coverUrl } from '../components/Cover.tsx'
 import { Icon } from '../components/Icon.tsx'
-import { displayArtist, identify } from '../lib/identity.ts'
+import { artistChannel, displayArtist, identify } from '../lib/identity.ts'
 import { artistPhoto } from '../lib/artistPhoto.ts'
 import { loadListening } from '../lib/library.ts'
 import type { ListeningEvent } from '../lib/recommend.ts'
@@ -202,7 +202,7 @@ function Details({ result, noun, onPlay }: { result: Wrapped; noun: string; onPl
           {rest.length > 0 && (
             <ol className="wrapped-list" start={2}>
               {rest.map((artist, index) => (
-                <li key={artist.name}>
+                <li key={artist.key}>
                   <span className="wrapped-rank num">{index + 2}</span>
                   <ArtistArt artist={artist} className="wrapped-row-art" />
                   <span className="wrapped-row-main">
@@ -298,11 +298,11 @@ function ArtistArt({ artist, size = 'small', className }: { artist: TopArtist; s
   const [photo, setPhoto] = useState<{ name: string; url: string | null } | null>(null)
   useEffect(() => {
     let live = true
-    artistPhoto(artist.name, artist.track.channelId).then((url) => live && setPhoto({ name: artist.name, url }))
+    artistPhoto(artist.name, artistChannel(artist.track, artist.name)).then((url) => live && setPhoto({ name: artist.name, url }))
     return () => {
       live = false
     }
-  }, [artist.name, artist.track.channelId])
+  }, [artist.name, artist.track])
   const url = photo?.name === artist.name ? photo.url : null
   if (url) return <img className={`${className} artist-photo`} src={url} alt="" referrerPolicy="no-referrer" loading={size === 'large' ? 'eager' : 'lazy'} />
   return <Cover track={artist.track} size={size} className={className} lazy={size !== 'large'} />

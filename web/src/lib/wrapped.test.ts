@@ -66,4 +66,30 @@ describe('wrap', () => {
     expect(empty.previousMinutes).toBeNull()
     expect(empty.newArtists).toBeNull()
   })
+
+  it('keeps artists from one lyrics channel apart, and joins an artist across channels', () => {
+    const lyrics = 'UCaaaaaaaaaaaaaaaaaaaaaa'
+    const jojiOwn = 'UCbbbbbbbbbbbbbbbbbbbbbb'
+    const upload = (id: string, title: string, channel: string, channelId: string): Track => ({
+      id, title, artist: channel, channelId, thumbnailUrl: null, durationMs: 200_000,
+    })
+    const day = at(2026, 12, 16, 9)
+    const result = wrap(
+      [
+        play(upload('w', 'Alan Walker - Faded (Lyrics)', '7clouds', lyrics), day, 240_000),
+        play(upload('m', 'Marshmello - Alone (Lyrics)', '7clouds', lyrics), day + 1, 120_000),
+        play(upload('j1', 'Glimpse of Us', 'Joji', jojiOwn), day + 2, 200_000),
+        play(upload('j2', 'Joji - Slow Dancing in the Dark (Lyrics)', '7clouds', lyrics), day + 3, 200_000),
+      ],
+      'day',
+      now,
+    )
+    expect(result.topArtists.map((a) => [a.name, a.plays])).toEqual([
+      ['Joji', 2],
+      ['Alan Walker', 1],
+      ['Marshmello', 1],
+    ])
+    expect(new Set(result.topArtists.map((a) => a.key)).size).toBe(3)
+    expect(result.artists).toBe(3)
+  })
 })

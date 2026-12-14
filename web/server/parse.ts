@@ -176,6 +176,9 @@ function parseLockup(renderer: Obj): Track | null {
 function parseLockupPlaylist(renderer: Obj): PlaylistSummary | null {
   if (!str(renderer, 'contentType')?.includes('PLAYLIST')) return null
   const id = str(renderer, 'contentId')
+  // A Mix (RD…) is endless radio that the playlist page cannot open; YouTube Music's own
+  // playlists (RDCLAK…) open fine.
+  if (id?.startsWith('RD') && !id.startsWith('RDCLAK')) return null
   const metadata = findFirst(renderer, 'lockupMetadataViewModel')
   const title = metadata && isObj(metadata.title) ? str(metadata.title, 'content') : null
   if (!id || !title) return null

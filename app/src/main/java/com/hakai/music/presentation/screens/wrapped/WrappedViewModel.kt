@@ -58,7 +58,7 @@ class WrappedViewModel @Inject constructor(
                 current.stats?.topArtists?.forEach { artist ->
                     if (asked.add(artist.name)) {
                         launch {
-                            val url = catalog.artistPhoto(artist.track.channelId, artist.name)
+                            val url = catalog.artistPhoto(Wrapped.artistChannel(artist.track, artist.name), artist.name)
                             if (url != null) _photos.update { it + (artist.name to url) }
                         }
                     }

@@ -81,3 +81,19 @@ export function identify(track: Pick<Track, 'title' | 'artist'>): Identity {
 export function displayArtist(track: Track): string {
   return identify(track).displayArtist ?? track.artist?.replace(TOPIC_SUFFIX, '') ?? 'Unknown'
 }
+
+const looseName = (name: string) => name.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '')
+const CHANNEL_ID = /^UC[\w-]{22}$/
+const CHANNEL_DECORATION = /\s*(?:-\s*topic|vevo|official(?:\s+(?:channel|music))?)$/i
+
+/**
+ * The song's channel when that channel is the artist's own: their Topic channel, or a channel
+ * named after them ("JojiVEVO", "Tulus Official"). A lyrics, label or fan channel that uploads
+ * many artists is not, and must not stand for any one of them. Null otherwise.
+ */
+export function artistChannel(track: Track, artist: string): string | null {
+  if (!track.channelId || !CHANNEL_ID.test(track.channelId) || !track.artist) return null
+  if (TOPIC_SUFFIX.test(track.artist)) return track.channelId
+  const channel = looseName(track.artist.replace(CHANNEL_DECORATION, ''))
+  return channel !== '' && channel === looseName(artist) ? track.channelId : null
+}

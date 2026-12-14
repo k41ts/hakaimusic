@@ -87,4 +87,27 @@ class WrappedTest {
         assertEquals(0, stats.streak)
         assertNull(stats.biggestDay)
     }
+
+    @Test
+    fun `keeps artists from one lyrics channel apart and joins an artist across channels`() {
+        val lyrics = "UCaaaaaaaaaaaaaaaaaaaaaa"
+        val jojiOwn = "UCbbbbbbbbbbbbbbbbbbbbbb"
+        fun upload(id: String, title: String, channel: String, channelId: String) =
+            Track(id, title, channel, channelId, null, 200_000, TrackSource.YOUTUBE, null)
+        val day = at(2026, 6, 10, 9)
+        val stats = Wrapped.of(
+            listOf(
+                play(upload("w", "Alan Walker - Faded (Lyrics)", "7clouds", lyrics), day, 240_000),
+                play(upload("m", "Marshmello - Alone (Lyrics)", "7clouds", lyrics), day + 1, 220_000),
+                play(upload("j1", "Glimpse of Us", "Joji", jojiOwn), day + 2, 200_000),
+                play(upload("j2", "Joji - Slow Dancing in the Dark (Lyrics)", "7clouds", lyrics), day + 3, 200_000),
+            ),
+            WrappedPeriod.DAY, now, zone = zone,
+        )
+        assertEquals(
+            listOf("Joji" to 2, "Alan Walker" to 1, "Marshmello" to 1),
+            stats.topArtists.map { it.name to it.plays },
+        )
+        assertEquals(3, stats.artists)
+    }
 }

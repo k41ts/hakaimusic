@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeLine, bestLyrics, parseLrc, type LyricsCandidate } from './lyrics.ts'
+import { activeLine, bestLyrics, looksInstrumental, parseLrc, type LyricsCandidate } from './lyrics.ts'
 
 const sheet = (lastSecond: number) => `[00:05.00]First\n[00:${String(lastSecond).padStart(2, '0')}.50]Last`
 
@@ -40,6 +40,11 @@ describe('bestLyrics', () => {
     expect(bestLyrics(query, [{ ...base, instrumental: true, plain: null, synced: null }, base])).toBeNull()
   })
 
+  it("keeps the words when the artist's other version is an instrumental", () => {
+    const other = { ...base, title: 'Creep (Instrumental)', instrumental: true, plain: null, synced: null }
+    expect(bestLyrics(query, [other, base])?.synced).toBe(true)
+  })
+
   it('prefers a full sheet over a stub that stops early', () => {
     const stub = { ...base, synced: sheet(10), plain: null }
     const full = { ...base, title: 'Creep (Remastered)', synced: sheet(55) }
@@ -53,5 +58,14 @@ describe('activeLine', () => {
     expect(activeLine(lines, 1000)).toBe(-1)
     expect(activeLine(lines, 6000)).toBe(0)
     expect(activeLine(lines, 51_000)).toBe(1)
+  })
+})
+
+describe('looksInstrumental', () => {
+  it('reads covers and versions from the raw title, not a song with the word in it', () => {
+    expect(looksInstrumental('Teh Hijau (Piano Cover)', 'Someone')).toBe(true)
+    expect(looksInstrumental('Hati-Hati di Jalan - Karaoke', null)).toBe(true)
+    expect(looksInstrumental('The Bygone Days', 'Relaxing Piano Music')).toBe(true)
+    expect(looksInstrumental('Piano Man', 'Billy Joel')).toBe(false)
   })
 })

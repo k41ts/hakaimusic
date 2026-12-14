@@ -5,7 +5,7 @@
  * show the same numbers for the same history. A start shorter than [MIN_PLAY_MS] is a skip, not a
  * play: it adds its seconds to the minutes but never makes a song or an artist "top".
  */
-import { displayArtist, identify } from './identity.ts'
+import { artistChannel, displayArtist, identify } from './identity.ts'
 import type { Track } from './types.ts'
 
 export type Period = 'day' | 'week' | 'month' | 'year'
@@ -23,6 +23,8 @@ export interface TopSong {
 }
 
 export interface TopArtist {
+  /** Unique within one Wrapped: their channel, or their name. */
+  key: string
   name: string
   plays: number
   minutes: number
@@ -88,9 +90,14 @@ export function artistOf(track: Track): string {
 }
 
 const artistKey = (name: string) => name.toLowerCase().normalize('NFKC')
-/** An artist is their artist page when the song names one, else their name. */
-const artistKeyOf = (track: Track, name: string) =>
-  track.channelId && /^UC[\w-]{22}$/.test(track.channelId) ? `id:${track.channelId}` : artistKey(name)
+/**
+ * An artist is their own channel when the song comes from it, else their name. The channel of a
+ * lyrics or label upload belongs to many artists, so it never counts as one of them.
+ */
+const artistKeyOf = (track: Track, name: string) => {
+  const channel = artistChannel(track, name)
+  return channel ? `id:${channel}` : artistKey(name)
+}
 const dayOf = (time: number) => {
   const d = new Date(time)
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -141,13 +148,31 @@ export function wrap(events: WrappedEvent[], period: Period, now: number, offset
     artists.set(key, artist)
   }
 
+  // One artist reached through several channels, or through their own channel and someone else's
+  // upload, is one artist: entries sharing a credited name are joined, into a channel one first.
+  const loose = (name: string) => artistKey(name).replace(/[^\p{L}\p{N}]+/gu, '')
+  const ordered = [...artists].sort(([a], [b]) => Number(b.startsWith('id:')) - Number(a.startsWith('id:')))
+  artists.clear()
+  for (const [key, entry] of ordered) {
+    const home = [...artists.values()].find((kept) => [...kept.names.keys()].some((n) => [...entry.names.keys()].some((m) => loose(n) === loose(m))))
+    if (!home) {
+      artists.set(key, entry)
+      continue
+    }
+    home.plays += entry.plays
+    home.minutes += entry.minutes
+    for (const [n, count] of entry.names) home.names.set(n, (home.names.get(n) ?? 0) + count)
+    for (const [k, song] of entry.songs) home.songs.set(k, song)
+    home.name = [...home.names.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  }
+
   const byPlays = <T extends { plays: number; minutes: number }>(a: T, b: T) => b.plays - a.plays || b.minutes - a.minutes
   const topSongs = [...songs.values()].filter((s) => s.plays > 0).sort(byPlays).slice(0, 5)
-  const topArtists = [...artists.values()]
-    .filter((a) => a.plays > 0)
-    .sort((a, b) => b.minutes - a.minutes || b.plays - a.plays)
+  const topArtists = [...artists.entries()]
+    .filter(([, a]) => a.plays > 0)
+    .sort(([, a], [, b]) => b.minutes - a.minutes || b.plays - a.plays)
     .slice(0, 5)
-    .map(({ name, plays, minutes, songs }) => ({ name, plays, minutes, track: [...songs.values()].sort(byPlays)[0].track }))
+    .map(([key, { name, plays, minutes, songs }]) => ({ key, name, plays, minutes, track: [...songs.values()].sort(byPlays)[0].track }))
 
   const peak = byHour.reduce((best, minutes, hour) => (minutes > byHour[best] ? hour : best), 0)
   const biggest = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0]
@@ -159,12 +184,12 @@ export function wrap(events: WrappedEvent[], period: Period, now: number, offset
     streak = Math.max(streak, run)
   }
 
-  const heardBefore = new Set(
-    events.filter((e) => e.track && e.startedAt < start).map((e) => artistKeyOf(e.track!, artistOf(e.track!))),
-  )
+  const earlier = events.filter((e) => e.track && e.startedAt < start).map((e) => e.track!)
+  const heardBefore = new Set(earlier.map((track) => artistKeyOf(track, artistOf(track))))
+  const heardNames = new Set(earlier.map((track) => loose(artistOf(track))))
   const hasEarlier = events.some((e) => e.startedAt < start)
   const newArtists = hasEarlier
-    ? [...artists.entries()].filter(([key, a]) => !heardBefore.has(key) && a.plays > 0).map(([, a]) => a.name)
+    ? [...artists.entries()].filter(([key, a]) => !heardBefore.has(key) && ![...a.names.keys()].some((n) => heardNames.has(loose(n))) && a.plays > 0).map(([, a]) => a.name)
     : null
 
   const before = events.filter((e) => e.startedAt >= previous.start && e.startedAt < previous.end)

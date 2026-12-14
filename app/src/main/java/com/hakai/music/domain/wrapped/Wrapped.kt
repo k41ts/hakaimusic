@@ -93,11 +93,31 @@ object Wrapped {
         return if (id.startsWith("?::")) artist.lowercase().trim() + id.removePrefix("?") else id
     }
 
-    /** An artist is their artist page when the song names one, else their name. */
+    /**
+     * An artist is their own channel when the song comes from it, else their name. The channel of
+     * a lyrics or label upload belongs to many artists, so it never counts as one of them.
+     */
     private fun artistKey(track: Track, name: String): String =
-        track.channelId?.takeIf { ARTIST_PAGE.matches(it) }?.let { "id:$it" } ?: name.lowercase()
+        artistChannel(track, name)?.let { "id:$it" } ?: name.lowercase()
+
+    /**
+     * The song's channel when it is the artist's own: their Topic channel, or a channel named
+     * after them ("JojiVEVO", "Tulus Official"). Null for a channel that uploads many artists.
+     */
+    fun artistChannel(track: Track, artist: String): String? {
+        val id = track.channelId?.takeIf { ARTIST_PAGE.matches(it) } ?: return null
+        val channel = track.artist ?: return null
+        if (TOPIC_SUFFIX.containsMatchIn(channel)) return id
+        val own = loose(channel.replace(CHANNEL_DECORATION, ""))
+        return id.takeIf { own.isNotEmpty() && own == loose(artist) }
+    }
+
+    private fun loose(name: String): String =
+        java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC).lowercase().replace(NOT_WORD, "")
 
     private val ARTIST_PAGE = Regex("""^UC[A-Za-z0-9_-]{22}$""")
+    private val CHANNEL_DECORATION = Regex("""\s*(?:-\s*topic|vevo|official(?:\s+(?:channel|music))?)$""", RegexOption.IGNORE_CASE)
+    private val NOT_WORD = Regex("""[^\p{L}\p{N}]+""")
 
     private class Tally(val track: Track) {
         var plays = 0
@@ -158,6 +178,25 @@ object Wrapped {
             artist.songs[key] = song
         }
 
+        // One artist reached through several channels, or through their own channel and someone
+        // else's upload, is one artist: entries sharing a credited name are joined, into a channel
+        // one first.
+        val ordered = artists.entries.map { it.key to it.value }.sortedByDescending { it.first.startsWith("id:") }
+        artists.clear()
+        for ((key, entry) in ordered) {
+            val home = artists.values.firstOrNull { kept ->
+                kept.names.keys.any { n -> entry.names.keys.any { m -> loose(n) == loose(m) } }
+            }
+            if (home == null) {
+                artists[key] = entry
+                continue
+            }
+            home.plays += entry.plays
+            home.minutes += entry.minutes
+            entry.names.forEach { (n, count) -> home.names.merge(n, count, Int::plus) }
+            home.songs.putAll(entry.songs)
+        }
+
         val byPlays = compareByDescending<Tally> { it.plays }.thenByDescending { it.minutes }
         val topSongs = songs.values.filter { it.plays > 0 }.sortedWith(byPlays).take(TOP)
             .map { TopSong(it.track, it.plays, it.minutes) }
@@ -178,6 +217,7 @@ object Wrapped {
 
         val earlier = log.filter { it.event.startedAtMillis < range.start }
         val heardBefore = earlier.map { artistKey(it.track, artistOf(it.track)) }.toSet()
+        val heardNames = earlier.map { loose(artistOf(it.track)) }.toSet()
         val hasEarlier = earlier.isNotEmpty()
         val previousMs = log.filter { it.event.startedAtMillis in previous.start until previous.end }
             .sumOf { it.event.playDurationMs }
@@ -197,7 +237,7 @@ object Wrapped {
             biggestDay = if (period == WrappedPeriod.DAY) null else byDay.maxByOrNull { it.value }?.toPair(),
             streak = if (period == WrappedPeriod.DAY) (if (inRange.isEmpty()) 0 else 1) else streak,
             newArtists = if (hasEarlier) {
-                artists.filter { (key, a) -> key !in heardBefore && a.plays > 0 }.map { it.value.name }
+                artists.filter { (key, a) -> key !in heardBefore && a.names.keys.none { loose(it) in heardNames } && a.plays > 0 }.map { it.value.name }
             } else {
                 null
             },

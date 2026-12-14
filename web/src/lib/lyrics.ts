@@ -151,9 +151,10 @@ function score(q: LyricsQuery, c: LyricsCandidate): number {
 
 /** The sheet that belongs to the track, or null: most of the catalogue has no lyrics anywhere. */
 export function bestLyrics(q: LyricsQuery, candidates: LyricsCandidate[]): Lyrics | null {
-  // A piano or karaoke version listed as instrumental under this title: the sheets are for the
-  // sung original, and showing them over this recording is wrong.
-  if (candidates.some((c) => c.instrumental && identifies(q, c))) return null
+  // The provider lists this very title as an instrumental: the sheets under it are for a sung
+  // original. A record titled "(Instrumental)" is only the artist's other version, and says
+  // nothing about this one.
+  if (candidates.some((c) => c.instrumental && !looksInstrumental(c.title, null) && identifies(q, c))) return null
   let best: { c: LyricsCandidate; s: number } | null = null
   for (const c of candidates) {
     if (c.instrumental || !plausible(q, c) || !identifies(q, c)) continue
@@ -176,12 +177,36 @@ interface LrcLibRecord {
   syncedLyrics?: string | null
 }
 
+const INSTRUMENTS =
+  'piano|violin|cello|guitar|harp|orchestra|orchestral|strings|kalimba|ocarina|flute|saxophone|sax|music box|marimba|koto|erhu'
+const PLAINLY_INSTRUMENTAL =
+  /\b(instrumental|inst\.|karaoke|off[ -]?vocal|no vocals?|without vocals|backing track|minus ?one|orgel|8[ -]?bit|bgm|lo-?fi beats|sleep music|study music|relaxing music|meditation music)\b/i
+const INSTRUMENT_VERSION = new RegExp(`\\b(${INSTRUMENTS})\\s+(cover|version|ver\\.?|solo|arrangement|arr\\.?|tutorial|instrumental|medley|collection|ost|theme)\\b`, 'i')
+const INSTRUMENT_IN_BRACKETS = new RegExp(`[(\\[【「|｜]\\s*[^)\\]】」]*\\b(${INSTRUMENTS})\\b`, 'i')
+const INSTRUMENT_WORD = new RegExp(`\\b(${INSTRUMENTS})\\b`, 'i')
+
+/**
+ * Whether a recording is plainly an instrumental, from its raw upload title and uploader: the
+ * phone's rule. Read before cleaning, which strips exactly the brackets that say "(Piano Cover)".
+ * "Piano" alone is not enough ("Piano Man" has words); it has to come with cover, version and the
+ * like, sit inside brackets, or be in the uploader's name.
+ */
+export function looksInstrumental(rawTitle: string, uploader: string | null): boolean {
+  return (
+    PLAINLY_INSTRUMENTAL.test(rawTitle) ||
+    INSTRUMENT_VERSION.test(rawTitle) ||
+    INSTRUMENT_IN_BRACKETS.test(rawTitle) ||
+    (uploader != null && INSTRUMENT_WORD.test(uploader))
+  )
+}
+
 const cache = new Map<string, Promise<Lyrics | null>>()
 
 /** Looks a track's lyrics up once per page load. */
 export function lyricsFor(track: Track): Promise<Lyrics | null> {
   const hit = cache.get(track.id)
   if (hit) return hit
+  if (looksInstrumental(track.title, track.artist)) return Promise.resolve(null)
   const identity = identify(track)
   const query: LyricsQuery = { title: identity.cleanTitle, artist: identity.displayArtist ?? track.artist, durationMs: track.durationMs }
   const terms = [query.artist, query.title].filter(Boolean).join(' ')

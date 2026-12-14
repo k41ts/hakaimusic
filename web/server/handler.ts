@@ -103,16 +103,10 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
         : await innertube('browse', { browseId })
       const collection: RemoteCollection = {
         id,
-        // "Tulus - Topic" is YouTube's name for the channel it makes for an artist's releases.
-        title: continuation ? null : (headerTitle(raw)?.replace(/\s+-\s+Topic$/, '') ?? null),
+        title: continuation ? null : headerTitle(raw),
         thumbnailUrl: continuation ? null : headerThumbnail(raw),
         tracks: parseTracks(raw),
         continuation: findContinuation(raw),
-      }
-      if (!continuation && collection.tracks.length === 0) {
-        // A Topic channel has no Videos tab: its songs are on the artist's YouTube Music page.
-        collection.tracks = await artistSongs(id).catch(() => [])
-        collection.continuation = null
       }
       return { body: collection, maxAge: 1800 }
     }

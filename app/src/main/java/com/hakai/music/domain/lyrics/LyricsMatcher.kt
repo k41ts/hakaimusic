@@ -83,7 +83,14 @@ object LyricsMatcher {
     fun best(query: LyricsQuery, candidates: List<LyricsCandidate>): Lyrics? {
         // A provider saying this very recording is an instrumental outranks any sheet sharing its
         // title: the sheets are for the sung original.
-        if (candidates.any { it.instrumental && isThisRecording(query, it) }) return null
+        // A record titled "(Instrumental)" is only the artist's other version and says nothing about
+        // this one; the title has to name nothing but the song.
+        if (candidates.any {
+                it.instrumental && !Instrumental.looksInstrumental(it.title, null) && isThisRecording(query, it)
+            }
+        ) {
+            return null
+        }
         return candidates
             .filter { !it.instrumental && plausible(query, it) && identifies(query, it) }
             .map { candidate -> candidate to score(query, candidate) }
