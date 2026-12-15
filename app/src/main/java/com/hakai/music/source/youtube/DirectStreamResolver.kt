@@ -12,6 +12,8 @@ import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
 import com.hakai.music.source.api.StreamResolver
 import com.hakai.music.di.IoDispatcher
+import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -122,6 +124,11 @@ class DirectStreamResolver @Inject constructor(
         purpose: ResolvePurpose,
     ): Pair<InnerTubeClient.StreamingClient, StreamFormat> {
         var lastError: AppError? = null
+        // Set while every identity so far failed on the wire rather than being answered. If that
+        // holds to the end the network is the problem, not YouTube, and the caller needs to know
+        // which, so the transport failure itself is what goes up.
+        var transportFailure: IOException? = null
+        var answered = false
         val now = clock.nowMillis()
         val (resting, ready) = InnerTubeClient.StreamingClient.entries.partition { (restingUntil[it] ?: 0L) > now }
         for (client in ready + resting) {
@@ -135,7 +142,15 @@ class DirectStreamResolver @Inject constructor(
                     "client=$client transport refused (${failure.error})",
                 )
                 continue
+            } catch (failure: IOException) {
+                // No connection at all fails every identity the same way; asking the next one only
+                // adds its own timeout to the wait.
+                if (failure is UnknownHostException) throw failure
+                transportFailure = failure
+                PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "client=$client I/O ${failure::class.simpleName}")
+                continue
             }
+            answered = true
 
             val playability = PlayerResponseParser.playabilityError(response)
             if (playability != null) {
@@ -180,6 +195,7 @@ class DirectStreamResolver @Inject constructor(
             }
             lastError = noFormatError(purpose)
         }
+        if (!answered) transportFailure?.let { throw it }
         throw AppException(lastError ?: noFormatError(purpose))
     }
 

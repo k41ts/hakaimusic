@@ -1,5 +1,6 @@
 package com.hakai.music.playback
 
+import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -30,6 +31,7 @@ class PlayerManager(
 ) {
 
     private var webViewEngine: WebViewPlaybackEngine? = null
+    private val handler = Handler(looper)
 
     var activeEngine: PlaybackEngineId = PlaybackEngineId.EXOPLAYER
         private set
@@ -53,6 +55,7 @@ class PlayerManager(
     }
 
     fun release() {
+        handler.removeCallbacksAndMessages(null)
         exoPlayer.removeListener(exoListener)
         webViewEngine?.release()
         webViewEngine = null
@@ -87,27 +90,51 @@ class PlayerManager(
         onPlayerSwapped(engine)
     }
 
-    private fun returnToExoPlayer() {
+    /**
+     * The engine asks before it moves to another item. The answer is always yes while it is the
+     * active one, and the move itself is posted, so it runs after the engine has finished the call
+     * that asked rather than in the middle of it.
+     */
+    private fun handOffFromWebView(index: Int): Boolean {
+        if (activeEngine != PlaybackEngineId.WEBVIEW) return false
+        handler.post { returnToExoPlayer(index) }
+        return true
+    }
+
+    /**
+     * Before this was reachable only from ExoPlayer's own transitions — which never come while
+     * ExoPlayer is stopped — so one fallback kept every later song on the slow watch page for the
+     * rest of the session. The engine now hands each new item back through [handOffFromWebView].
+     */
+    private fun returnToExoPlayer(index: Int? = null) {
+        if (activeEngine != PlaybackEngineId.WEBVIEW) return
         val engine = webViewEngine ?: return
+        // Flipped first: setting ExoPlayer's items fires its own transition, which must not find
+        // the WebView still marked active and come back in here.
+        activeEngine = PlaybackEngineId.EXOPLAYER
         val items = (0 until engine.mediaItemCount).map { engine.getMediaItemAt(it) }
-        val index = engine.currentMediaItemIndex
+        val target = (index ?: engine.currentMediaItemIndex).coerceIn(0, maxOf(0, items.lastIndex))
         val playWhenReady = engine.playWhenReady
         val repeatMode = engine.repeatMode
         val shuffleEnabled = engine.shuffleModeEnabled
 
         engine.stop()
-        exoPlayer.setMediaItems(items, index, 0L)
+        if (items.isEmpty()) {
+            onPlayerSwapped(exoPlayer)
+            return
+        }
+        exoPlayer.setMediaItems(items, target, 0L)
         exoPlayer.playWhenReady = playWhenReady
         exoPlayer.repeatMode = repeatMode
         exoPlayer.shuffleModeEnabled = shuffleEnabled
         exoPlayer.prepare()
 
-        activeEngine = PlaybackEngineId.EXOPLAYER
         onPlayerSwapped(exoPlayer)
     }
 
     private fun requireWebViewEngine(): WebViewPlaybackEngine =
-        webViewEngine ?: WebViewPlaybackEngine(webViewHost, scope, looper).also { webViewEngine = it }
+        webViewEngine ?: WebViewPlaybackEngine(webViewHost, scope, looper, ::handOffFromWebView)
+            .also { webViewEngine = it }
 }
 
 /**

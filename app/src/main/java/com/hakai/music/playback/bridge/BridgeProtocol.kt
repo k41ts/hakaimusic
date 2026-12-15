@@ -87,6 +87,9 @@ sealed interface BridgeEvent {
         val positionMs: Long,
         val durationMs: Long,
         val bufferedFraction: Float,
+        /** Whether the page's player is actually in its playing state, not just ready. */
+        val playing: Boolean = false,
+        val muted: Boolean = false,
     ) : BridgeEvent
 
     data class PlayerResponse(val videoId: String, val payload: JsonObject) : BridgeEvent
@@ -116,6 +119,8 @@ internal data class RawProgress(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedFraction: Float = 0f,
+    val playing: Boolean = false,
+    val muted: Boolean = false,
 )
 
 @Serializable

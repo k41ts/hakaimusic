@@ -82,6 +82,14 @@ class WebViewStreamResolver @Inject constructor(
             }
         }
 
+        if (host.playingThroughPage) {
+            PlaybackTrace.warn(
+                PlaybackTrace.Stage.RESOLVE_FAILED,
+                trackId,
+                "page is busy playing, not borrowing it (purpose=$purpose)",
+            )
+            throw AppException(noUrlError(purpose))
+        }
         host.ensureStarted(trackId)
         val response = try {
             withTimeout(RESOLVE_TIMEOUT_MS) {

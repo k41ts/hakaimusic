@@ -73,6 +73,14 @@ class YouTubeWebViewHost @Inject constructor(
     val currentSessionId: String get() = sessionId
 
     /**
+     * True while the playback engine is making sound through the page. The resolver drives the
+     * same page — it mutes it and loads another video to read a response — so it has to keep out
+     * while this is set, or a download started mid-song silences the song.
+     */
+    @Volatile
+    var playingThroughPage: Boolean = false
+
+    /**
      * Creates the WebView on first use and suspends until the bridge inside it is live.
      *
      * Waiting here is what makes [send] meaningful: page load plus script injection takes about a
@@ -277,6 +285,8 @@ class YouTubeWebViewHost @Inject constructor(
                         positionMs = raw.positionMs.coerceAtLeast(0L),
                         durationMs = raw.durationMs.coerceAtLeast(0L),
                         bufferedFraction = raw.bufferedFraction.coerceIn(0f, 1f),
+                        playing = raw.playing,
+                        muted = raw.muted,
                     )
                 }
 

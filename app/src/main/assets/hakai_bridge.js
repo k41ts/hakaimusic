@@ -25,6 +25,10 @@
   var pollTimer = null;
   var wantedPlayerResponses = Object.create(null);
   var lastDiag = null;
+  // The level native asked for, 0..100, or null until it says. The page remembers its own volume
+  // and mute across loads (and mutes itself when autoplay is refused), so setting it once is not
+  // enough: it is re-applied whenever the page has drifted from it.
+  var wantedVolume = null;
 
   // The poll runs twice a second; repeating an unchanged diagnostic would bury everything else.
   function diag(payload) {
@@ -85,10 +89,53 @@
     });
   }
 
+  function mediaElement() {
+    return document.querySelector("#movie_player video") || document.querySelector("video");
+  }
+
+  function isMuted() {
+    try {
+      if (player.isMuted && player.isMuted()) return true;
+    } catch (e) { /* not ready */ }
+    var v = mediaElement();
+    return !!(v && v.muted);
+  }
+
+  function applyVolume() {
+    if (!player || wantedVolume === null) return;
+    try {
+      if (wantedVolume > 0) {
+        if (player.unMute) player.unMute();
+        var v = mediaElement();
+        if (v && v.muted) v.muted = false;
+      }
+      player.setVolume(wantedVolume);
+    } catch (e) {
+      reportError("volume", e && e.message);
+    }
+  }
+
+  function enforceVolume() {
+    if (!player || wantedVolume === null) return;
+    var drifted;
+    try {
+      drifted = Math.abs((player.getVolume() || 0) - wantedVolume) > 1 || (wantedVolume > 0 && isMuted());
+    } catch (e) {
+      return;
+    }
+    if (drifted) {
+      diag({ where: "volume", wanted: wantedVolume, muted: isMuted() });
+      applyVolume();
+    }
+  }
+
   function emitProgress() {
     if (!player) return;
+    var code = player.getPlayerState();
     post("PROGRESS", {
       videoId: currentVideoId(),
+      playing: code === 1,
+      muted: isMuted(),
       positionMs: Math.round((player.getCurrentTime() || 0) * 1000),
       durationMs: Math.round((player.getDuration() || 0) * 1000),
       bufferedFraction: player.getVideoLoadedFraction() || 0
@@ -159,6 +206,7 @@
     try { p.setVolume(0); } catch (e) { /* player not ready for volume yet */ }
     try {
       p.addEventListener("onStateChange", function () {
+        enforceVolume();
         emitState();
         deliverPlayerResponse();
       });
@@ -170,6 +218,7 @@
     }
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(function () {
+      enforceVolume();
       emitProgress();
       deliverPlayerResponse();
     }, 500);
@@ -273,7 +322,8 @@
 
         case "SET_VOLUME":
           if (typeof cmd.volume !== "number" || cmd.volume < 0 || cmd.volume > 1) return ERR;
-          player.setVolume(Math.round(cmd.volume * 100));
+          wantedVolume = Math.round(cmd.volume * 100);
+          applyVolume();
           return OK;
 
         case "STOP":

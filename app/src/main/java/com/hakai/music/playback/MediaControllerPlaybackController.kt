@@ -9,7 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.hakai.music.core.error.AppError
-import com.hakai.music.core.error.toAppError
+import com.hakai.music.core.error.AppException
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
 import com.hakai.music.core.util.Clock
@@ -80,9 +80,24 @@ class MediaControllerPlaybackController @Inject constructor(
             HakaiLog.warn(LogArea.PLAYER, "player error ${error.errorCodeName}")
             _state.value = _state.value.copy(
                 status = PlaybackStatus.FAILED,
-                error = error.cause?.toAppError() ?: AppError.PlaybackUnavailable,
+                error = error.toPlaybackAppError(),
             )
         }
+    }
+
+    /**
+     * The code first: it survives the trip from the service to this controller, while the cause
+     * may arrive stripped down. It is what tells "your connection" apart from "YouTube said no".
+     */
+    private fun PlaybackException.toPlaybackAppError(): AppError = when (errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_TIMEOUT -> AppError.Timeout
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> AppError.NetworkUnavailable
+        // Any other code is the source, not the connection: a 403 is an IOException too, and
+        // calling it "no internet" is exactly the confusion this is here to end.
+        else -> generateSequence(cause) { it.cause }.take(6)
+            .firstNotNullOfOrNull { (it as? AppException)?.error }
+            ?: AppError.PlaybackUnavailable
     }
 
     override fun playNow(tracks: List<Track>, startIndex: Int) {
@@ -102,17 +117,28 @@ class MediaControllerPlaybackController @Inject constructor(
 
     override fun pause() = withController { it.pause() }
 
-    override fun skipToNext() = withController { it.seekToNextMediaItem() }
+    override fun skipToNext() = withController { it.seekToNextMediaItem(); it.retryIfFailed() }
 
     /**
      * `seekToPrevious`, not `seekToPreviousMediaItem`: past the player's
      * `maxSeekToPreviousPositionMs` this restarts the current track instead of jumping, which is
      * what pressing back a few seconds into a song is asking for.
      */
-    override fun skipToPrevious() = withController { it.seekToPrevious() }
+    override fun skipToPrevious() = withController { it.seekToPrevious(); it.retryIfFailed() }
 
     override fun skipToQueueIndex(index: Int) = withController { player ->
-        if (index in 0 until player.mediaItemCount) player.seekTo(index, 0L)
+        if (index in 0 until player.mediaItemCount) {
+            player.seekTo(index, 0L)
+            player.retryIfFailed()
+        }
+    }
+
+    /**
+     * A failed player stays failed through a skip: the next song was selected and then never
+     * tried, which looked like the app ignoring the button. Choosing another song is a retry.
+     */
+    private fun Player.retryIfFailed() {
+        if (playerError != null) prepare()
     }
 
     override fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs.coerceAtLeast(0L)) }
@@ -271,14 +297,21 @@ class MediaControllerPlaybackController @Inject constructor(
         _queue.value = snapshot
 
         val track = snapshot.currentItem?.track
+        // Read from the player, not left to onPlayerError: every event batch ends here, so an
+        // error set only in that callback was wiped by the publish that followed it, and the
+        // screen went back to a bare play button or spinner with no reason given.
+        val failure = player.playerError
         _state.value = PlaybackState(
             track = track,
             isPlaying = player.isPlaying,
-            status = when (player.playbackState) {
+            status = when {
+                failure != null -> PlaybackStatus.FAILED
+                else -> when (player.playbackState) {
                 Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
                 Player.STATE_READY -> PlaybackStatus.READY
                 Player.STATE_ENDED -> PlaybackStatus.ENDED
                 else -> PlaybackStatus.IDLE
+                }
             },
             positionMs = snapshot.positionMs,
             durationMs = player.duration.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
@@ -287,7 +320,7 @@ class MediaControllerPlaybackController @Inject constructor(
             repeatMode = repeatMode,
             shuffleEnabled = player.shuffleModeEnabled,
             engine = PlaybackEngineId.EXOPLAYER,
-            error = null,
+            error = failure?.toPlaybackAppError(),
         )
 
         persistOnTransition(track, snapshot)

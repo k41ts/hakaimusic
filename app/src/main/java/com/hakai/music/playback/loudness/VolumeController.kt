@@ -43,6 +43,9 @@ class VolumeController {
         this.player = player
         player?.addListener(listener)
         refresh()
+        // refresh() skips an unchanged gain, but the player just attached has never been told it:
+        // a duck or a gain in force would otherwise not follow an engine swap.
+        apply()
     }
 
     fun release() {

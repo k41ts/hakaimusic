@@ -20,6 +20,7 @@ import com.hakai.music.source.api.StreamResolver
 import androidx.core.net.toUri
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -40,7 +41,7 @@ class ResolvingStreamDataSourceFactory(
      * opens off disk while everything else still goes out over the same OkHttp stack.
      */
     private val upstreamFactory =
-        DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttpClient))
+        DefaultDataSource.Factory(context, OkHttpDataSource.Factory(streamingClient(okHttpClient)))
 
     override fun createDataSource(): DataSource =
         ResolvingDataSource(upstreamFactory.createDataSource(), ::resolve)
@@ -57,7 +58,13 @@ class ResolvingStreamDataSourceFactory(
         // Media3 opens sources on its own loading thread; blocking it here is the documented
         // contract for ResolvingDataSource.Resolver.
         val resolved = try {
-            runBlocking { streamResolver.resolve(trackId, ResolvePurpose.PLAYBACK) }
+            runBlocking {
+                // One ceiling over the whole walk — every identity, the retry and the page. Without
+                // it a weak connection could hold the spinner for minutes and never say why.
+                withTimeoutOrNull(RESOLVE_DEADLINE_MS) {
+                    streamResolver.resolve(trackId, ResolvePurpose.PLAYBACK)
+                } ?: throw AppException(AppError.Timeout)
+            }
         } catch (throwable: Throwable) {
             PlaybackTrace.warn(
                 PlaybackTrace.Stage.RESOLVE_FAILED,
@@ -65,12 +72,15 @@ class ResolvingStreamDataSourceFactory(
                 "resolver threw ${throwable::class.simpleName}",
                 throwable,
             )
-            throw if (throwable.isConnectivityFailure()) {
+            throw when {
                 // Reported as a network failure, not a broken stream: NetworkRecovery retries when
                 // the connection is back, instead of the player switching to the heavier WebView.
-                DataSourceException(throwable, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
-            } else {
-                throwable.asIoException()
+                // Slow and absent are told apart so the screen can say which one it is.
+                throwable.isTimeout() ->
+                    StreamResolveException(throwable, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                throwable.isConnectivityFailure() ->
+                    StreamResolveException(throwable, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+                else -> StreamResolveException(throwable, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
             }
         }
         if (resolved.url.isBlank()) {
@@ -79,7 +89,9 @@ class ResolvingStreamDataSourceFactory(
         }
         val out = dataSpec.buildUpon()
             .setUri(resolved.url.toUri())
-            .setHttpRequestHeaders(dataSpec.httpRequestHeaders + resolved.requiresProxyHeaders)
+            .setHttpRequestHeaders(
+                dataSpec.httpRequestHeaders + resolved.requiresProxyHeaders + openingRange(dataSpec, resolved.url),
+            )
             .build()
         PlaybackTrace.log(
             PlaybackTrace.Stage.DATASPEC_OUT,
@@ -91,10 +103,57 @@ class ResolvingStreamDataSourceFactory(
 }
 
 /**
- * Media3 only understands [IOException] from a resolver. An [AppException] escaping as-is is
- * reported as an unexpected runtime failure, which loses the real reason and skips the engine
- * fallback that a source failure is supposed to trigger.
+ * A failure to turn a track into a stream URL, as opposed to a failure reading one.
+ *
+ * The resolver already walked every identity, retried and tried the page before this is thrown, so
+ * the load policy gives up on it at once instead of running that whole walk again eight times.
  */
+@UnstableApi
+class StreamResolveException(cause: Throwable, reason: Int) : DataSourceException(cause, reason)
+
+private fun Throwable.isTimeout(): Boolean =
+    generateSequence(this) { it.cause }.take(6).any {
+        it is java.net.SocketTimeoutException ||
+            it is java.io.InterruptedIOException ||
+            (it is AppException && it.error == AppError.Timeout)
+    }
+
+private const val RESOLVE_DEADLINE_MS = 35_000L
+
+/**
+ * An explicit `Range: bytes=0-` on a read from the start of a stream URL.
+ *
+ * Measured against the same URL: asked for with no Range header, YouTube trickles it at ~33 KB/s
+ * after a slow start; asked for with `bytes=0-`, the whole file arrives in about a second. Media3
+ * sends no Range when it reads from byte 0 with no length, which is every song's first open — so
+ * every song started on the throttled lane and stalled every few seconds on a phone connection.
+ * Reads from any other position already carry the player's own Range and are left alone.
+ */
+private fun openingRange(dataSpec: DataSpec, url: String): Map<String, String> =
+    if (dataSpec.position == 0L && dataSpec.length == androidx.media3.common.C.LENGTH_UNSET.toLong() &&
+        url.startsWith("http")
+    ) {
+        mapOf("Range" to "bytes=0-")
+    } else {
+        emptyMap()
+    }
+
+/**
+ * The app client's 45 s call timeout is right for an API call and wrong for a song: it cut every
+ * stream that took longer than that to arrive, mid-song, and a connection that went quiet held
+ * the spinner until it fired. A song has no total deadline; a connection that delivers nothing
+ * for a few seconds is dropped instead, and the player reopens it where it left off, which on a
+ * stalled mobile link is usually what gets bytes moving again. Nothing is cached: these are
+ * one-off ranged reads of URLs that expire.
+ */
+private fun streamingClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+    .cache(null)
+    .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+    .readTimeout(STREAM_READ_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
+    .build()
+
+private const val STREAM_READ_TIMEOUT_S = 8L
+
 private fun Throwable.isConnectivityFailure(): Boolean =
     generateSequence(this) { it.cause }.take(6).any {
         it is java.net.UnknownHostException ||
@@ -103,6 +162,3 @@ private fun Throwable.isConnectivityFailure(): Boolean =
             it is java.net.NoRouteToHostException ||
             (it is AppException && (it.error == AppError.NetworkUnavailable || it.error == AppError.Timeout))
     }
-
-private fun Throwable.asIoException(): IOException =
-    this as? IOException ?: IOException(this::class.simpleName ?: "resolve failed", this)

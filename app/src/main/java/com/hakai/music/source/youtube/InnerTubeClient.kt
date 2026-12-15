@@ -22,6 +22,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -162,6 +163,10 @@ class InnerTubeClient @Inject constructor(
                 put("racyCheckOk", true)
             },
             client = client.transport(),
+            // A player call answers in well under a second when the network is healthy. Waiting the
+            // shared client's 45 s on each of three identities is what turned a weak signal into a
+            // spinner that never said anything.
+            timeoutSeconds = STREAMING_TIMEOUT_S,
         )
 
     /**
@@ -201,6 +206,7 @@ class InnerTubeClient @Inject constructor(
         continuation: String?,
         body: JsonObject,
         client: Client = Client.WEB,
+        timeoutSeconds: Long? = null,
     ): JsonObject = withContext(ioDispatcher) {
         val config = clientConfig()
         // Only the WEB identity has a scraped version to track. The VR one is pinned on purpose:
@@ -229,7 +235,9 @@ class InnerTubeClient @Inject constructor(
             .apply { config.visitorData?.let { header("X-Goog-Visitor-Id", it) } }
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        val call = okHttpClient.newCall(request)
+        timeoutSeconds?.let { call.timeout().timeout(it, TimeUnit.SECONDS) }
+        call.execute().use { response ->
             appErrorForHttpStatus(response.code)?.let { throw AppException(it) }
             val text = response.body.string()
             if (text.isBlank()) throw AppException(AppError.ResolverBroken)
@@ -343,7 +351,11 @@ class InnerTubeClient @Inject constructor(
             .url(ORIGIN)
             .header("User-Agent", USER_AGENT)
             .build()
-        val html = okHttpClient.newCall(request).execute().use { response ->
+        // On the first play's critical path, so it gets a short leash; a failure falls back to the
+        // built-in key rather than holding the song.
+        val call = okHttpClient.newCall(request)
+        call.timeout().timeout(SCRAPE_TIMEOUT_S, TimeUnit.SECONDS)
+        val html = call.execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body.string()
         }
@@ -353,6 +365,8 @@ class InnerTubeClient @Inject constructor(
     }
 
     private companion object {
+        const val STREAMING_TIMEOUT_S = 10L
+        const val SCRAPE_TIMEOUT_S = 8L
         const val BASE_URL = "https://www.youtube.com/youtubei/v1"
         const val MUSIC_BASE_URL = "https://music.youtube.com/youtubei/v1"
         const val MUSIC_ORIGIN = "https://music.youtube.com"

@@ -22,6 +22,10 @@ import java.net.HttpURLConnection
 class GiveUpOnRejectedStreamPolicy : DefaultLoadErrorHandlingPolicy() {
 
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        // The resolver has already retried inside itself. Retrying it again here is what stacked
+        // into minutes of spinner; failing now lets the screen say why and NetworkRecovery take
+        // over the waiting.
+        if (info.exception is StreamResolveException) return C.TIME_UNSET
         val rejected = info.exception as? HttpDataSource.InvalidResponseCodeException
         return when (rejected?.responseCode) {
             HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE -> {

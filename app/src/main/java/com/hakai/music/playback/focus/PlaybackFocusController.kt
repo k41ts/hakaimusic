@@ -10,6 +10,7 @@ import android.os.Looper
 import androidx.media3.common.Player
 import com.hakai.music.core.logging.HakaiLog
 import com.hakai.music.core.logging.LogArea
+import com.hakai.music.playback.engines.WebViewPlaybackEngine
 import com.hakai.music.playback.loudness.VolumeController
 
 /**
@@ -74,7 +75,7 @@ class PlaybackFocusController(
                 // The user (or a media button) started audio: that supersedes any pause this
                 // controller is holding, so a later focus gain must not second-guess it.
                 pausedForTelephony = false
-                requestFocus()
+                if (!pageOwnsFocus()) requestFocus()
             }
         }
 
@@ -94,8 +95,18 @@ class PlaybackFocusController(
         this.player?.removeListener(playerListener)
         this.player = player
         player.addListener(playerListener)
-        if (player.isPlaying) requestFocus()
+        if (pageOwnsFocus()) {
+            // The page's own media session asks for focus when it plays. A request from here is,
+            // to Android, a different app taking it — and Chromium pauses the page the moment it
+            // loses focus. That was the song that played for a fraction of a second, paused, and
+            // then sat there with the bar moving and no sound.
+            abandonFocus()
+        } else if (player.isPlaying) {
+            requestFocus()
+        }
     }
+
+    private fun pageOwnsFocus(): Boolean = player is WebViewPlaybackEngine
 
     fun release() {
         handler.removeCallbacks(telephonyRecheck)

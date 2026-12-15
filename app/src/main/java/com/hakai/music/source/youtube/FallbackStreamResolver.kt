@@ -45,14 +45,18 @@ class FallbackStreamResolver @Inject constructor(
             // On a shaky connection one more try usually lands, and it is far cheaper than loading
             // the watch page. With no connection at all the page cannot load either, so the failure
             // goes up as it is and playback waits for the network.
+            // No DNS means no network at all: say so now instead of after a retry.
+            if (failure is UnknownHostException) throw failure
             HakaiLog.warn(LogArea.RESOLVE, "direct resolve transport failure", failure)
             PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "direct resolve I/O failure")
             delay(RETRY_DELAY_MS)
             try {
                 direct.resolve(trackId, purpose)
             } catch (again: IOException) {
-                if (again is UnknownHostException) throw again
-                page.resolve(trackId, purpose)
+                // Twice in a row every identity failed on the wire: the connection is the problem.
+                // The watch page rides the same connection and would only add its own long wait
+                // before failing too, so this goes up as the network failure it is.
+                throw again
             } catch (again: AppException) {
                 page.resolve(trackId, purpose)
             }

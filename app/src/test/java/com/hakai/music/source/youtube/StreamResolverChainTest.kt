@@ -74,13 +74,17 @@ class StreamResolverChainTest {
     }
 
     @Test
-    fun `a transport failure in the direct resolver falls through to the page`() = runTest {
+    fun `a repeated transport failure goes up as the network failure it is`() = runTest {
         val direct = FakeResolver(failure = IOException("offline"))
         val page = FakeResolver(stream("https://page"))
 
-        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+        val thrown = runCatching {
+            FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+        }.exceptionOrNull()
 
-        assertEquals("https://page", resolved.url)
+        // The page rides the same connection; trying it would only add its own wait.
+        assertTrue(thrown is IOException)
+        assertEquals(0, page.calls)
     }
 
     @Test
