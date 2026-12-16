@@ -10,7 +10,7 @@
  * actually playing, closed out when the track changes or ends, so a paused track at 3:00 is not
  * three minutes of listening and a seek does not reset it.
  */
-import { prefetchSource } from '../lib/sources.ts'
+import { prefetchSource, warmSources } from '../lib/sources.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../lib/api.ts'
 import { displayArtist, identify } from '../lib/identity.ts'
@@ -170,6 +170,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const embedOnly = useRef(new Set<string>())
   /** Until when streaming is presumed down, so songs skip the wait and use the YouTube player. */
   const preferEmbedUntil = useRef(0)
+  /** When streamed audio last started, so one bad upload is not taken for streaming being down. */
+  const audioPlayedAt = useRef(0)
   const alternativesTried = useRef(new Set<string>())
   const failuresInRow = useRef(0)
   const extending = useRef(false)
@@ -335,6 +337,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const { queue: q, index: i } = live.current
       const upcoming = q[i + 1]?.track
       if (kind === 'audio' && upcoming) prefetchSource(upcoming.id)
+      if (kind === 'audio') audioPlayedAt.current = Date.now()
       setPlaying(true)
       setBuffering(false)
       const d = activeEngine()?.duration()
@@ -378,8 +381,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         // upload, and later songs go to it directly instead of waiting through the same failure.
         if (live.current.allowEmbed && host.current) {
           embedOnly.current.add(track.id)
-          if (preferEmbedUntil.current <= Date.now()) toast("Streaming is slow right now, so songs play through YouTube's player (it may show ads)")
-          preferEmbedUntil.current = Date.now() + PREFER_EMBED_MS
+          // Only when streaming has not worked lately: a song that streamed a minute ago says the
+          // service is up and this upload is the problem, so the next song tries streaming again.
+          if (Date.now() - audioPlayedAt.current > PREFER_EMBED_MS) {
+            if (preferEmbedUntil.current <= Date.now()) toast("Streaming is slow right now, so songs play through YouTube's player (it may show ads)")
+            preferEmbedUntil.current = Date.now() + PREFER_EMBED_MS
+          }
           loadTrack(track, true)
           return
         }
@@ -400,14 +407,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     host.current = element
   }, [])
 
+  // The instance list is fetched while the page opens, not after the first tap on Play.
+  useEffect(() => warmSources(), [])
+
   // Load whatever the queue points at. After a page reload nothing loads until the first play,
-  // so opening the site costs no audio bandwidth.
+  // so opening the site costs no audio bandwidth; only the stream address is looked up ahead.
   useEffect(() => {
     if (!current) return
     if (loadedId.current === current.id) return
     flushListening(false)
     if (!shouldPlay.current) {
       setDuration((current.durationMs ?? 0) / 1000)
+      prefetchSource(current.id)
       return
     }
     loadTrack(current, true)

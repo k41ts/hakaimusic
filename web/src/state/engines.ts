@@ -10,15 +10,20 @@
  *   when streaming is blocked, but YouTube may put ads in it.
  */
 
-import { reportFailed, resolveSource, type AudioSource, type SourceKey } from '../lib/sources.ts'
+import { reportFailed, reportPlayed, resolveSource, type AudioSource, type SourceKey } from '../lib/sources.ts'
 
 export type EngineKind = 'audio' | 'embed'
 
 /** Error code for "no source could be found", alongside the MediaError codes 1-4. */
 export const NO_SOURCE = -1
 
-/** Audio that hasn't started this long after its source was set is treated as a failed source. */
-const START_TIMEOUT_MS = 6_000
+/**
+ * Audio that has received nothing this long after its source was set is treated as a failed
+ * source: an instance can hang instead of refusing. Bytes still arriving (slow, not dead) earn
+ * more time, up to START_LIMIT_MS, so a weak phone connection is not mistaken for a dead host.
+ */
+const START_TIMEOUT_MS = 4_000
+const START_LIMIT_MS = 15_000
 
 export interface EngineEvents {
   onPlaying: (kind: EngineKind) => void
@@ -56,6 +61,8 @@ export class AudioEngine implements Engine {
   private failed = new Set<SourceKey>()
   /** Fires when a source never starts: an instance can hang instead of refusing. */
   private startTimer: ReturnType<typeof setTimeout> | null = null
+  /** When the element last received bytes, from its `progress` events. */
+  private lastProgress = 0
 
   constructor(private readonly events: EngineEvents) {
     const audio = new Audio()
@@ -63,6 +70,7 @@ export class AudioEngine implements Engine {
     this.audio = audio
     audio.addEventListener('playing', () => {
       this.clearStartTimer()
+      if (this.source) reportPlayed(this.source.key)
       events.onPlaying('audio')
     })
     audio.addEventListener('pause', () => {
@@ -75,6 +83,7 @@ export class AudioEngine implements Engine {
       if (!audio.ended && !this.stopped && audio.getAttribute('src')) events.onPaused('audio')
     })
     audio.addEventListener('waiting', () => events.onBuffering('audio'))
+    audio.addEventListener('progress', () => (this.lastProgress = Date.now()))
     audio.addEventListener('ended', () => events.onEnded('audio'))
     audio.addEventListener('error', () => {
       if (!this.stopped && audio.error && audio.getAttribute('src')) this.fail(audio.error.code)
@@ -139,13 +148,21 @@ export class AudioEngine implements Engine {
     if (autoplay) {
       this.play()
       this.clearStartTimer()
-      this.startTimer = setTimeout(() => {
+      const setAt = Date.now()
+      this.lastProgress = 0
+      const check = () => {
         if (generation !== this.generation || this.stopped || !this.audio.paused) return
         if (this.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return // ready, only waiting on autoplay
+        const now = Date.now()
+        if (now - this.lastProgress < START_TIMEOUT_MS / 2 && now - setAt < START_LIMIT_MS) {
+          this.startTimer = setTimeout(check, START_TIMEOUT_MS / 2)
+          return
+        }
         this.audio.removeAttribute('src')
         this.audio.load()
         this.fail(MediaError.MEDIA_ERR_NETWORK)
-      }, START_TIMEOUT_MS)
+      }
+      this.startTimer = setTimeout(check, START_TIMEOUT_MS)
     }
   }
 

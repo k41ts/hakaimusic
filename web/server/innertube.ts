@@ -85,6 +85,15 @@ async function clientConfig(): Promise<ClientConfig> {
   return inflight
 }
 
+/**
+ * Forgets the scraped config, so the next call scrapes a fresh visitor id. A visitor id can go
+ * bad while the process lives: every stream minted under it is then served only for its opening
+ * megabyte or so, while a fresh one from the same IP gets whole files. Measured 2026-12-16.
+ */
+export function resetClientConfig() {
+  cached = null
+}
+
 export type Json = Record<string, unknown>
 
 export async function innertube(endpoint: 'search' | 'browse' | 'next', body: Json): Promise<Json> {

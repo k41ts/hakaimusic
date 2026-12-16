@@ -10,7 +10,7 @@
  * and follows up for the rest, so the cap costs nothing in playback and keeps each invocation
  * short and small — which is what a serverless host needs.
  */
-import { playerForStreaming, UpstreamError, VISIONOS, type Json } from './innertube.ts'
+import { playerForStreaming, resetClientConfig, UpstreamError, VISIONOS, type Json } from './innertube.ts'
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const CHUNK = 1024 * 1024
@@ -55,6 +55,30 @@ async function resolve(videoId: string, fresh = false): Promise<ResolvedStream> 
   const hit = cache.get(videoId)
   if (!fresh && hit && hit.expiresAt > Date.now()) return hit
 
+  let stream: ResolvedStream
+  try {
+    stream = await mint(videoId)
+  } catch (error) {
+    // LOGIN_REQUIRED ("confirm you're not a bot") is also what a visitor id that went bad gets
+    // answered with. One fresh id is worth a try before the song is given up on.
+    if (!(error instanceof Unplayable && error.message === 'LOGIN_REQUIRED')) throw error
+    resetClientConfig()
+    stream = await mint(videoId)
+  }
+  if (!(await servesWhole(stream))) {
+    // Without a usable visitor id googlevideo serves the opening slice and refuses the rest, and
+    // the player would stop a second into the song. A fresh id usually lifts it; if not, say so
+    // as a refusal (502), which the app reads as "this server can't stream right now".
+    resetClientConfig()
+    stream = await mint(videoId)
+    if (!(await servesWhole(stream))) throw new UpstreamError('stream refused past the opening slice', 403)
+  }
+  if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!)
+  cache.set(videoId, stream)
+  return stream
+}
+
+async function mint(videoId: string): Promise<ResolvedStream> {
   const response = await playerForStreaming(videoId)
   const status = (response.playabilityStatus as Json | undefined)?.status
   if (status !== 'OK') throw new Unplayable(String(status ?? 'no playability status'))
@@ -63,16 +87,21 @@ async function resolve(videoId: string, fresh = false): Promise<ResolvedStream> 
   if (!format?.url) throw new Unplayable('no audio format with a plain url')
 
   const expire = Number(new URL(format.url).searchParams.get('expire')) * 1000
-  const stream: ResolvedStream = {
+  return {
     url: format.url,
     mimeType: format.mimeType!.split(';')[0],
     contentLength: Number(format.contentLength),
     // Well inside the url's own expiry; default to an hour when it does not say.
     expiresAt: (Number.isFinite(expire) && expire > 0 ? expire : Date.now() + 3_600_000) - 10 * 60 * 1000,
   }
-  if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!)
-  cache.set(videoId, stream)
-  return stream
+}
+
+/** Whether the last two bytes come back: if the end of the file does, all of it will. */
+async function servesWhole(stream: ResolvedStream): Promise<boolean> {
+  if (stream.contentLength < 2) return true
+  const response = await fetchRange(stream, stream.contentLength - 2, stream.contentLength - 1)
+  await response.body?.cancel()
+  return response.status === 206 || response.status === 200
 }
 
 /** `bytes=a-b` → a clamped [start, end]; a missing or odd header means "from the start". */
