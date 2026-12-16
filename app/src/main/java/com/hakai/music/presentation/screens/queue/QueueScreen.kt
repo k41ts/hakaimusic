@@ -32,6 +32,7 @@ import com.hakai.music.presentation.PlaybackViewModel
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ScreenHeader
 import com.hakai.music.presentation.components.TrackRow
+import com.hakai.music.presentation.components.UpNextModeChips
 import com.hakai.music.presentation.theme.HakaiTheme
 
 @Composable
@@ -62,6 +63,14 @@ fun QueueScreen(
             EmptyState(stringResource(R.string.state_nothing_here))
             return@Column
         }
+
+        val mode by viewModel.upNextMode.collectAsStateWithLifecycle()
+        UpNextModeChips(
+            mode = mode,
+            track = queue.currentItem?.track,
+            onSelect = viewModel::setUpNextMode,
+            modifier = Modifier.padding(bottom = HakaiTheme.spacing.md),
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

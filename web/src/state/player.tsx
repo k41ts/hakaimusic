@@ -16,7 +16,7 @@ import { api } from '../lib/api.ts'
 import { displayArtist, identify } from '../lib/identity.ts'
 import { buildProfile, rank } from '../lib/recommend.ts'
 import { coverUrl } from '../components/Cover.tsx'
-import { artistQuery, interleave, isSong, looseTitle, sameArtist } from '../lib/radio.ts'
+import { artistQuery, isSong, looseTitle, sameArtist } from '../lib/radio.ts'
 import type { Track } from '../lib/types.ts'
 import { holdMediaKeys } from '../lib/silentKeepalive.ts'
 import { AudioEngine, EmbedEngine, NO_SOURCE, type Engine, type EngineEvents, type EngineKind } from './engines.ts'
@@ -58,6 +58,8 @@ interface PlayerState {
   repeat: Repeat
   shuffle: boolean
   autoplay: boolean
+  /** What autoplay adds: songs like this one, or more by this song's artist. */
+  upNextMode: UpNextMode
   expanded: boolean
   /** Which engine is playing the current track. */
   engine: EngineKind
@@ -79,6 +81,8 @@ interface PlayerState {
   cycleRepeat: () => void
   toggleShuffle: () => void
   setAutoplay: (on: boolean) => void
+  /** Switches what autoplay adds, swapping the songs it added that have not played yet. */
+  setUpNextMode: (mode: UpNextMode) => void
   setAllowEmbed: (on: boolean) => void
   setExpanded: (on: boolean) => void
   /** Which side panel Now playing shows. */
@@ -95,6 +99,9 @@ export type Panel = 'up-next' | 'lyrics' | 'about'
 const PlayerContext = createContext<PlayerState | null>(null)
 const STORAGE_KEY = 'hakai.queue.v1'
 const EMBED_KEY = 'hakai.allowEmbed'
+const UP_NEXT_KEY = 'hakai.upNextMode'
+
+export type UpNextMode = 'similar' | 'artist'
 const MAX_FAILURES_IN_ROW = 3
 /** Sources are already raced inside one lookup; one more lookup is enough before falling back. */
 const MAX_SOURCE_RETRIES = 1
@@ -144,6 +151,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // the songs in the order they had before, to put them back when shuffle goes off.
   const unshuffled = useRef<string[]>([])
   const [autoplay, setAutoplay] = useState(true)
+  const [upNextMode, setUpNextModeState] = useState<UpNextMode>(() =>
+    localStorage.getItem(UP_NEXT_KEY) === 'artist' ? 'artist' : 'similar',
+  )
+  /** Bumped on every change of mode, so picks fetched for the old mode are dropped. */
+  const modeGeneration = useRef(0)
+  /** Wakes autoplay again when picks for an old mode were dropped. */
+  const [modeRefill, setModeRefill] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const [panel, setPanel] = useState<Panel>('up-next')
   const [engine, setEngine] = useState<EngineKind>('audio')
@@ -474,12 +488,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [queue, index, volume])
 
   // Autoplay: keep about ten songs ahead in Up next, topped up from the radio as they are played.
+  // "similar" fills it with YouTube's related songs by other artists, "artist" with more by the
+  // artist of the song the user picked. Each falls back to the other rather than letting music stop.
   useEffect(() => {
     if (!autoplay || !current || repeat !== 'off' || extending.current) return
     if (queue.length - 1 - index >= AUTOPLAY_AHEAD) return
     extending.current = true
-    // Follow the artist of the song the user picked, not wherever autoplay has drifted since.
-    const seed = radioSeed.current ?? current
+    const generation = modeGeneration.current
+    const mode = upNextMode
+    // Around the song playing now: its artist, and songs like it by others. The mode keeps the
+    // tail from drifting, which the radio's first song used to do.
+    const seed = current
     const name = artistQuery(seed)
     // One search finds the hits, the second the album tracks; together they cover more than one song.
     const findByArtist = (q: string) =>
@@ -492,21 +511,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       : Promise.resolve([] as Track[])
     Promise.all([api.related(current.id).then((r) => r.tracks), byArtist])
       .then(([related, artistSongs]) => {
+        if (generation !== modeGeneration.current) return
         const { session: s, queue: q } = live.current
         const profile = buildProfile(s.events, s.notInterested)
         const exclude = new Set(q.map((item) => item.track.id))
         const played = new Set(q.map((item) => looseTitle(item.track)))
         const fresh = (t: Track) => isSong(t) && !played.has(looseTitle(t))
-        const own = rank(artistSongs.filter(fresh), profile, { exclude, perArtist: 50, limit: 10, novelOnly: false })
-        const others = rank(related.filter(fresh), profile, { exclude, perArtist: 3, limit: 15, novelOnly: false })
-        const picks = interleave(own, others, 15)
+        const own = rank(artistSongs.filter(fresh), profile, { exclude, perArtist: 50, limit: 15, novelOnly: false })
+        const others = rank(
+          related.filter((t) => fresh(t) && !(name && sameArtist(seed, t))),
+          profile,
+          { exclude, perArtist: 3, limit: 15, novelOnly: false },
+        )
+        const picks = mode === 'artist' ? (own.length ? own : others) : others.length ? others : own
         if (picks.length) setQueue((items) => [...items, ...wrap(picks, true)])
       })
       .catch(() => undefined)
       .finally(() => {
         extending.current = false
+        // A change of mode while this was in flight emptied the tail: fill it again for the new one.
+        if (generation !== modeGeneration.current) setModeRefill((n) => n + 1)
       })
-  }, [autoplay, current, index, queue.length, repeat])
+  }, [autoplay, current, index, queue.length, repeat, upNextMode, modeRefill])
 
   // --- Media Session: lock screen / headset controls -------------------------------------------
   useEffect(() => {
@@ -608,6 +634,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     repeat,
     shuffle,
     autoplay,
+    upNextMode,
     expanded,
     engine,
     allowEmbed,
@@ -706,6 +733,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setShuffle(!on)
     },
     setAutoplay,
+    setUpNextMode: (mode) => {
+      if (mode === upNextMode) return
+      localStorage.setItem(UP_NEXT_KEY, mode)
+      modeGeneration.current += 1
+      setUpNextModeState(mode)
+      // The songs autoplay added and nobody has heard yet make way; the user's own stay.
+      setQueue((q) => q.filter((item, at) => at <= index || !item.auto))
+    },
     setAllowEmbed: (on) => {
       localStorage.setItem(EMBED_KEY, on ? '1' : '0')
       setAllowEmbedState(on)

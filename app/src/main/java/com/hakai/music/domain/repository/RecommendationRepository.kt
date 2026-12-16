@@ -1,6 +1,7 @@
 package com.hakai.music.domain.repository
 
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.domain.recommendation.RankedRecommendations
 import com.hakai.music.domain.recommendation.RecommendationExplanation
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +62,13 @@ interface RecommendationRepository {
      * than stacked. It is a recommendation surface, not a mirror of whatever list the user tapped.
      */
     suspend fun queueFor(seed: Track, limit: Int): RankedRecommendations
+
+    /**
+     * What should play after [seed], narrowed by what the listener asked Up next for:
+     * [UpNextMode.SIMILAR] keeps the queue's picks by other artists, [UpNextMode.ARTIST] is more by
+     * the seed's own artist. A seed whose artist cannot be read gets the similar picks either way.
+     */
+    suspend fun queueFor(seed: Track, limit: Int, mode: UpNextMode): RankedRecommendations
 
     /**
      * The reasoning behind the most recent queue that was built.

@@ -7,10 +7,30 @@ import { displayArtist, identify } from '../lib/identity.ts'
 import { activeLine, lyricsFor, type Lyrics } from '../lib/lyrics.ts'
 import { sleepLabel, sleepTimer, useSleepTimer } from '../lib/sleepTimer.ts'
 import type { Track } from '../lib/types.ts'
-import { usePlayer } from '../state/player.tsx'
+import { usePlayer, type UpNextMode } from '../state/player.tsx'
+import { artistQuery } from '../lib/radio.ts'
 import { useSession } from '../state/session.tsx'
 import { Icon } from './Icon.tsx'
 import { TrackMenu } from './TrackMenu.tsx'
+
+/** What autoplay adds: songs like this one, or more by its artist. Hidden choice when no artist is known. */
+function UpNextModeChips({ track }: { track: Track }) {
+  const player = usePlayer()
+  const artist = artistQuery(track)
+  const options: [UpNextMode, string][] = artist
+    ? [['similar', 'Similar songs'], ['artist', `More from ${artist}`]]
+    : [['similar', 'Similar songs']]
+  const selected = artist ? player.upNextMode : 'similar'
+  return (
+    <div className="chips up-next-modes" role="tablist" aria-label="What plays next">
+      {options.map(([mode, label]) => (
+        <button key={mode} className="chip" role="tab" aria-selected={selected === mode} onClick={() => player.setUpNextMode(mode)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 /** The current song's lyrics; synced sheets follow the song and a tap on a line seeks to it. */
 function LyricsPanel({ track }: { track: Track }) {
@@ -413,8 +433,16 @@ export function NowPlaying() {
       {tab === 'lyrics' ? (
         track ? <LyricsPanel track={track} /> : <p className="np-empty">Play a song to see its lyrics.</p>
       ) : tab === 'up-next' ? (
-        upcoming.length === 0 ? (
-          <p className="np-empty">{player.autoplay ? 'Similar songs will be added when this one ends.' : 'Nothing queued.'}</p>
+        <>
+        {player.autoplay && track && <UpNextModeChips track={track} />}
+        {upcoming.length === 0 ? (
+          <p className="np-empty">
+            {!player.autoplay
+              ? 'Nothing queued.'
+              : player.upNextMode === 'artist'
+                ? 'More by this artist is on its way.'
+                : 'Similar songs are on their way.'}
+          </p>
         ) : (
           <ol className="queue">
             {upcoming.map((item, offset) => {
@@ -437,12 +465,13 @@ export function NowPlaying() {
               )
             })}
           </ol>
-        )
+        )}
+        </>
       ) : (
         <div className="np-about">
           <label className="switch">
             <input type="checkbox" checked={player.autoplay} onChange={(e) => player.setAutoplay(e.target.checked)} />
-            <span>Keep playing similar songs when the queue runs out</span>
+            <span>Keep playing when the queue runs out</span>
           </label>
           <p>
             {session.user

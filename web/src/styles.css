@@ -774,3 +774,7 @@ input[type='range']:hover::-moz-range-thumb, input[type='range']:focus-visible::
 @media (prefers-reduced-motion: reduce) {
   .wrapped-tabs button, .wrapped-song { transition: none; }
 }
+
+/* Up next: what autoplay adds. Tighter than the page chips, and scrolls sideways on a phone. */
+.up-next-modes { margin: 4px 0 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.up-next-modes .chip { flex: none; white-space: nowrap; }

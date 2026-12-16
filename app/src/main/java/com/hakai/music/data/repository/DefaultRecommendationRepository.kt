@@ -9,6 +9,8 @@ import com.hakai.music.domain.model.SearchFilter
 import com.hakai.music.domain.model.SearchPage
 import com.hakai.music.domain.model.SearchResult
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.recommendation.TrackIdentity
+import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.domain.ranking.TopDailyRanker
 import com.hakai.music.domain.recommendation.ContentClassifier
 import com.hakai.music.domain.recommendation.Candidate
@@ -179,6 +181,77 @@ class DefaultRecommendationRepository @Inject constructor(
 
     override suspend fun queueFor(seed: Track, limit: Int): RankedRecommendations =
         seeded(seed, limit, RecommendationSurface.QUEUE)
+
+    override suspend fun queueFor(seed: Track, limit: Int, mode: UpNextMode): RankedRecommendations {
+        val identity = TrackMetadata.of(seed)
+        // No artist to tell apart from the rest: the plain queue is the honest answer to both.
+        if (identity.artists.isEmpty()) return seeded(seed, limit, RecommendationSurface.QUEUE)
+        return when (mode) {
+            // Asked for twice as many, because the seed's own artist is about half of a queue.
+            UpNextMode.SIMILAR -> seeded(seed, limit * 2, RecommendationSurface.QUEUE)
+                .keep(limit) { !isByArtist(it, identity) }
+            // An artist runs out of distinct songs quickly; similar picks keep the music going.
+            UpNextMode.ARTIST -> {
+                val own = fromArtist(seed, identity, limit)
+                if (own.tracks.size >= limit / 2) {
+                    own
+                } else {
+                    val similar = seeded(seed, limit * 2, RecommendationSurface.QUEUE)
+                        .keep(limit - own.tracks.size) { !isByArtist(it, identity) }
+                    RankedRecommendations(own.tracks + similar.tracks, own.explanations + similar.explanations)
+                }
+            }
+        }
+    }
+
+    /**
+     * More by the seed's artist: their songs searched for directly, ranked by the same engine with
+     * the spreading-out of one artist switched off, and only songs by that artist kept.
+     */
+    private suspend fun fromArtist(seed: Track, identity: TrackIdentity, limit: Int): RankedRecommendations =
+        withContext(ioDispatcher) {
+            val profile = profileNow(nowPlaying = seed)
+            val query = identity.displayArtist ?: identity.artists.first()
+            val candidates = searchPages(query, SEED_ARTIST_PAGES, PER_ARTIST_LIMIT)
+                .asCandidates(CandidateSource.RELATED_ARTIST, query)
+            RecommendationRanker.rank(
+                candidates = candidates,
+                profile = profile,
+                limit = limit * 2,
+                weights = RecommendationWeights(
+                    musicClassificationThreshold = QUEUE_MUSIC_FLOOR,
+                    currentArtist = QUEUE_CURRENT_ARTIST,
+                    maxPerArtist = limit * 2,
+                    currentArtistRun = limit * 2,
+                ),
+                includeHeard = true,
+                excludeTrackIds = setOf(seed.id),
+                excludeNormalizedIds = identity.aliasTrackIds + identity.baseAliasIds,
+                context = QueueContext.of(seed),
+            ).keep(limit) { isByArtist(it, identity) }
+        }
+
+    /**
+     * Whether [track] is by the seed's artist: a shared artist read from the titles, or, when the
+     * title names none, the same uploading channel ("Tulus" and "Tulus - Topic" alike).
+     */
+    private fun isByArtist(track: Track, seed: TrackIdentity): Boolean {
+        val other = TrackMetadata.of(track)
+        if (other.artists.any { it in seed.artists }) return true
+        if (other.artists.isNotEmpty()) return false
+        val channel = other.uploader?.let(::channelKey) ?: return false
+        return channel in seed.artists || channel == seed.uploader?.let(::channelKey)
+    }
+
+    private fun channelKey(name: String): String =
+        name.lowercase().removeSuffix(" - topic").removeSuffix("vevo").trim()
+
+    /** The first [limit] tracks that pass [predicate], with their explanations kept alongside. */
+    private fun RankedRecommendations.keep(limit: Int, predicate: (Track) -> Boolean): RankedRecommendations {
+        val kept = tracks.filter(predicate).take(limit)
+        val ids = kept.map { it.id }.toSet()
+        return RankedRecommendations(kept, explanations.filter { it.trackId in ids })
+    }
 
     /**
      * The shared implementation behind both seeded surfaces.

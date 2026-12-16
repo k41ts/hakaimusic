@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import coil3.compose.AsyncImage
 import com.hakai.music.presentation.components.TrackRow
+import com.hakai.music.presentation.components.UpNextModeChips
 import com.hakai.music.presentation.components.squareCover
 import com.hakai.music.presentation.theme.LocalPlayingAccent
 import androidx.compose.foundation.clickable
@@ -88,6 +89,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hakai.music.R
 import com.hakai.music.core.util.formatDuration
+import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.domain.model.PlaybackStatus
 import com.hakai.music.domain.model.Download
 import com.hakai.music.domain.model.DownloadStatus
@@ -681,10 +683,17 @@ private fun StageTransport(viewModel: PlaybackViewModel) {
 @Composable
 private fun StageUpNext(viewModel: PlaybackViewModel, onOpenQueue: () -> Unit) {
     val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val mode by viewModel.upNextMode.collectAsStateWithLifecycle()
     val upcoming = queue.items.drop(queue.currentIndex + 1)
+    UpNextModeChips(
+        mode = mode,
+        track = queue.currentItem?.track,
+        onSelect = viewModel::setUpNextMode,
+        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+    )
     if (upcoming.isEmpty()) {
         Text(
-            "Similar songs will be added when this one ends.",
+            if (mode == UpNextMode.ARTIST) "More by this artist is on its way." else "Similar songs are on their way.",
             style = MaterialTheme.typography.bodyMedium,
             color = HakaiTheme.colors.textSecondary,
             modifier = Modifier.padding(vertical = 12.dp),

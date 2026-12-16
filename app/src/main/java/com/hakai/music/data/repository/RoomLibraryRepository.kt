@@ -255,12 +255,15 @@ class RoomLibraryRepository @Inject constructor(
         val entries = queueDao.loadEntries()
         if (entries.isEmpty()) return@withContext QueueSnapshot.EMPTY
         val tracksById = trackDao.findByIds(entries.map { it.trackId }).associateBy { it.id }
-        val items = entries.mapNotNull { entry ->
-            tracksById[entry.trackId]?.let { QueueItem(uid = entry.uid, track = it.toDomain()) }
-        }
         val cursor = settingDao.get(KEY_QUEUE_CURSOR)
             ?.let { runCatching { json.decodeFromString<QueueCursor>(it) }.getOrNull() }
             ?: QueueCursor()
+        val suggested = cursor.suggestedUids.toSet()
+        val items = entries.mapNotNull { entry ->
+            tracksById[entry.trackId]?.let {
+                QueueItem(uid = entry.uid, track = it.toDomain(), suggested = entry.uid in suggested)
+            }
+        }
         QueueSnapshot(
             items = items,
             currentIndex = cursor.currentIndex.coerceIn(-1, items.lastIndex),
@@ -316,6 +319,7 @@ class RoomLibraryRepository @Inject constructor(
         positionMs = positionMs,
         repeatMode = repeatMode.name,
         shuffleEnabled = shuffleEnabled,
+        suggestedUids = items.filter { it.suggested }.map { it.uid },
     )
 
     @Serializable
@@ -324,6 +328,8 @@ class RoomLibraryRepository @Inject constructor(
         val positionMs: Long = 0L,
         val repeatMode: String = RepeatMode.OFF.name,
         val shuffleEnabled: Boolean = false,
+        /** Uids of the songs Up next added on its own, so a restored queue can still swap them. */
+        val suggestedUids: List<Long> = emptyList(),
     )
 
     private companion object {

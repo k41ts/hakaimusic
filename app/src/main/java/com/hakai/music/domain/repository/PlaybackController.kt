@@ -42,6 +42,15 @@ interface PlaybackController {
 
     fun removeFromQueue(index: Int)
 
+    /** Appends songs Up next picked on its own, marked so they can be told from the listener's. */
+    fun addSuggestions(tracks: List<Track>)
+
+    /**
+     * In one step: the suggested songs that have not played yet are taken out and [tracks] are
+     * appended in their place. The listener's own songs, the current one and the played ones stay.
+     */
+    fun replaceSuggestions(tracks: List<Track>)
+
     fun moveQueueItem(from: Int, to: Int)
 
     fun clearQueue()

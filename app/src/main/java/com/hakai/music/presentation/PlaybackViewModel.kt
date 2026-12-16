@@ -7,13 +7,14 @@ import com.hakai.music.domain.model.PlaybackState
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.domain.model.QueueSnapshot
 import com.hakai.music.domain.model.RepeatMode
+import com.hakai.music.data.repository.QueueAutoExtender
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.core.util.Clock
 import com.hakai.music.domain.repository.CatalogRepository
 import com.hakai.music.domain.repository.DownloadRepository
 import com.hakai.music.domain.repository.LibraryRepository
 import com.hakai.music.domain.repository.PlaybackController
-import com.hakai.music.domain.repository.RecommendationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,7 +37,7 @@ class PlaybackViewModel @Inject constructor(
     private val catalogRepository: CatalogRepository,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
-    private val recommendationRepository: RecommendationRepository,
+    private val queueAutoExtender: QueueAutoExtender,
     private val clock: Clock,
 ) : ViewModel() {
 
@@ -149,14 +150,13 @@ class PlaybackViewModel @Inject constructor(
      */
     fun playWithRecommendations(track: Track) {
         controller.playNow(listOf(track), 0)
-        viewModelScope.launch {
-            val queue = runCatching { recommendationRepository.queueFor(track, AUTO_QUEUE_LIMIT) }
-                .getOrNull()
-                ?.tracks
-                .orEmpty()
-            if (queue.isNotEmpty()) controller.addToQueue(queue, playNext = false)
-        }
+        queueAutoExtender.fillAfter(track)
     }
+
+    /** What Up next fills itself with: songs like this one, or more by this artist. */
+    val upNextMode: StateFlow<UpNextMode> = queueAutoExtender.mode
+
+    fun setUpNextMode(mode: UpNextMode) = queueAutoExtender.setMode(mode)
 
     /**
      * Deep-link entry point. The link only carries an id, so the track is fetched before playing;
@@ -211,8 +211,5 @@ class PlaybackViewModel @Inject constructor(
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
-
-        /** Enough to listen for a while; the queue is topped up as it drains. */
-        const val AUTO_QUEUE_LIMIT = 20
     }
 }

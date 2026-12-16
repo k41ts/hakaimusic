@@ -173,6 +173,20 @@ class MediaControllerPlaybackController @Inject constructor(
         if (index in 0 until player.mediaItemCount) player.removeMediaItem(index)
     }
 
+    override fun addSuggestions(tracks: List<Track>) = withController { player ->
+        player.addMediaItems(tracks.map { it.toMediaItem(suggested = true) })
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    override fun replaceSuggestions(tracks: List<Track>) = withController { player ->
+        // From the end backwards, so the indexes still to visit do not move under the loop.
+        for (index in player.mediaItemCount - 1 downTo player.currentMediaItemIndex + 1) {
+            if (player.getMediaItemAt(index).isSuggested) player.removeMediaItem(index)
+        }
+        if (tracks.isNotEmpty()) player.addMediaItems(tracks.map { it.toMediaItem(suggested = true) })
+        if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) player.prepare()
+    }
+
     override fun moveQueueItem(from: Int, to: Int) = withController { player ->
         val count = player.mediaItemCount
         if (from in 0 until count && to in 0 until count) player.moveMediaItem(from, to)
@@ -248,7 +262,7 @@ class MediaControllerPlaybackController @Inject constructor(
         if (saved.items.isEmpty()) return
         withContext(mainDispatcher) {
             player.setMediaItems(
-                saved.items.map { it.track.toMediaItem() },
+                saved.items.map { it.track.toMediaItem(suggested = it.suggested) },
                 saved.currentIndex.coerceAtLeast(0),
                 saved.positionMs,
             )
@@ -280,7 +294,8 @@ class MediaControllerPlaybackController @Inject constructor(
 
     private fun publish(player: Player) {
         val items = (0 until player.mediaItemCount).map { index ->
-            QueueItem(uid = index.toLong(), track = player.getMediaItemAt(index).toTrack())
+            val item = player.getMediaItemAt(index)
+            QueueItem(uid = index.toLong(), track = item.toTrack(), suggested = item.isSuggested)
         }
         val repeatMode = when (player.repeatMode) {
             Player.REPEAT_MODE_ONE -> RepeatMode.ONE

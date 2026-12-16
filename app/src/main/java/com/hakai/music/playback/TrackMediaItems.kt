@@ -17,14 +17,20 @@ const val HAKAI_TRACK_SCHEME = "hakai"
 private const val EXTRA_SOURCE = "hakai.source"
 private const val EXTRA_CHANNEL_ID = "hakai.channelId"
 private const val EXTRA_DURATION_MS = "hakai.durationMs"
+private const val EXTRA_SUGGESTED = "hakai.suggested"
 
 fun trackUri(trackId: String): Uri = "$HAKAI_TRACK_SCHEME://track/$trackId".toUri()
 
 fun trackIdFromUri(uri: Uri): String? =
     if (uri.scheme == HAKAI_TRACK_SCHEME) uri.lastPathSegment?.takeIf { it.isNotBlank() } else null
 
-fun Track.toMediaItem(): MediaItem {
+/**
+ * [suggested] marks a song Up next added on its own rather than one the listener queued, so a change
+ * of Up next's mode can swap exactly those.
+ */
+fun Track.toMediaItem(suggested: Boolean = false): MediaItem {
     val extras = Bundle().apply {
+        if (suggested) putBoolean(EXTRA_SUGGESTED, true)
         putString(EXTRA_SOURCE, source.name)
         channelId?.let { putString(EXTRA_CHANNEL_ID, it) }
         durationMs?.let { putLong(EXTRA_DURATION_MS, it) }
@@ -44,6 +50,9 @@ fun Track.toMediaItem(): MediaItem {
         )
         .build()
 }
+
+val MediaItem.isSuggested: Boolean
+    get() = mediaMetadata.extras?.getBoolean(EXTRA_SUGGESTED) == true
 
 fun MediaItem.toTrack(): Track {
     val extras = mediaMetadata.extras

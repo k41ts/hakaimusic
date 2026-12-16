@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.presentation.theme.HakaiThemeStyle
 import com.hakai.music.presentation.theme.ThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -73,6 +74,16 @@ class UserPreferences @Inject constructor(
         )
     }
 
+    /** What Up next fills itself with; similar songs until the listener picks otherwise. */
+    val upNextMode: Flow<UpNextMode> = context.preferencesStore.data.map { prefs ->
+        prefs[KEY_UP_NEXT_MODE]?.let { stored -> UpNextMode.entries.firstOrNull { it.name == stored } }
+            ?: UpNextMode.SIMILAR
+    }
+
+    suspend fun setUpNextMode(mode: UpNextMode) {
+        context.preferencesStore.edit { it[KEY_UP_NEXT_MODE] = mode.name }
+    }
+
     suspend fun setThemeStyle(style: HakaiThemeStyle) {
         context.preferencesStore.edit { it[KEY_THEME_STYLE] = style.name }
     }
@@ -116,5 +127,6 @@ class UserPreferences @Inject constructor(
         val KEY_NORMALIZE_LOUDNESS = booleanPreferencesKey("normalize_loudness")
         val KEY_LYRICS_ENABLED = booleanPreferencesKey("lyrics_enabled")
         val KEY_ROMANIZE_LYRICS = booleanPreferencesKey("romanize_lyrics")
+        val KEY_UP_NEXT_MODE = stringPreferencesKey("up_next_mode")
     }
 }

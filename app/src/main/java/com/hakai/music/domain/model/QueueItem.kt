@@ -3,6 +3,8 @@ package com.hakai.music.domain.model
 data class QueueItem(
     val uid: Long,
     val track: Track,
+    /** Added by Up next on its own, not queued by the listener. */
+    val suggested: Boolean = false,
 )
 
 data class QueueSnapshot(
