@@ -131,7 +131,11 @@ class DirectStreamResolver @Inject constructor(
         var answered = false
         val now = clock.nowMillis()
         val (resting, ready) = InnerTubeClient.StreamingClient.entries.partition { (restingUntil[it] ?: 0L) > now }
-        for (client in ready + resting) {
+        // Once per walk: a URL cut short is first blamed on the visitor id, which a fresh scrape fixes.
+        var refreshedConfig = false
+        val order = ArrayDeque(ready + resting)
+        while (order.isNotEmpty()) {
+            val client = order.removeFirst()
             val response = try {
                 innerTubeClient.playerForStreaming(trackId, client)
             } catch (failure: AppException) {
@@ -180,10 +184,17 @@ class DirectStreamResolver @Inject constructor(
             )
             val picked = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
             if (picked != null) {
-                // A URL can be handed out and still refused when it is opened. One byte asked for
-                // here finds that out before the player does, while another identity can still
-                // be tried.
-                if (!opens(picked.url, client)) {
+                // A URL can be handed out and still refused when it is opened, or served only for
+                // its opening megabyte. Its last byte, asked for here, finds both out before the
+                // player does, while another identity can still be tried.
+                if (!opens(picked.url, client, picked.contentLength)) {
+                    if (!refreshedConfig) {
+                        refreshedConfig = true
+                        innerTubeClient.resetClientConfig()
+                        order.addFirst(client)
+                        PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "client=$client url cut short, fresh visitor id")
+                        continue
+                    }
                     restingUntil[client] = clock.nowMillis() + REST_MS
                     lastError = noFormatError(purpose)
                     PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "client=$client url refused")
@@ -200,14 +211,22 @@ class DirectStreamResolver @Inject constructor(
     }
 
     /**
-     * Whether the URL serves its first byte as [client]. Only a refusal says no: a network hiccup
-     * here is not the URL's fault, and the player retries those on its own.
+     * Whether the URL serves its last byte as [client] (its first, when the length is unknown).
+     * The last, because a URL without a usable visitor id or PO token serves its opening megabyte
+     * and refuses the rest: a first-byte check passed it and the song stopped a minute in. Only a
+     * refusal says no: a network hiccup here is not the URL's fault, and the player retries those
+     * on its own.
      */
-    private suspend fun opens(url: String, client: InnerTubeClient.StreamingClient): Boolean = withContext(ioDispatcher) {
+    private suspend fun opens(
+        url: String,
+        client: InnerTubeClient.StreamingClient,
+        contentLength: Long?,
+    ): Boolean = withContext(ioDispatcher) {
+        val last = contentLength?.takeIf { it > 0 }?.minus(1) ?: 0L
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", client.userAgent)
-            .header("Range", "bytes=0-0")
+            .header("Range", "bytes=$last-$last")
             .build()
         try {
             probeClient.newCall(request).execute().use { response -> response.code !in REFUSED }

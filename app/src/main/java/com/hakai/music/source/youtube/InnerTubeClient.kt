@@ -54,10 +54,23 @@ class InnerTubeClient @Inject constructor(
          * serve only an opening slice of the file before refusing the rest.
          */
         val visitorData: String?,
+        /** When this config stops being trusted; a failed scrape's fallback is retried sooner. */
+        val expiresAtMillis: Long,
     )
 
     private val configLock = Mutex()
-    private var cachedConfig: ClientConfig? = null
+    @Volatile private var cachedConfig: ClientConfig? = null
+
+    /**
+     * Forgets the scraped config, so the next call scrapes a fresh visitor id.
+     *
+     * A visitor id can go bad while the app lives: every stream minted under it is then served
+     * only for its opening megabyte or so and refused past that, while a fresh id from the same
+     * connection gets whole files again. Measured on the web server 2026-12-16.
+     */
+    fun resetClientConfig() {
+        cachedConfig = null
+    }
 
     suspend fun search(query: String, continuation: String?, params: String?): JsonObject =
         post(
@@ -311,8 +324,8 @@ class InnerTubeClient @Inject constructor(
          * First because it is the only identity here whose URLs serve the whole file.
          *
          * The others need a GVS PO token, which this app cannot mint; without one their URLs are
-         * answered for an opening slice and then refused, which is fine for playback and useless
-         * for a download.
+         * answered for an opening slice (about a megabyte) and then refused. That is a song that
+         * stops a minute in, so [DirectStreamResolver] checks the end of a URL before using it.
          */
         VISIONOS(VISIONOS_USER_AGENT),
         ANDROID_VR(ANDROID_VR_USER_AGENT),
@@ -320,11 +333,12 @@ class InnerTubeClient @Inject constructor(
     }
 
     private suspend fun clientConfig(): ClientConfig = configLock.withLock {
-        cachedConfig?.let { return it }
+        cachedConfig?.takeIf { it.expiresAtMillis > System.currentTimeMillis() }?.let { return it }
         val scraped = runCatching { scrapeConfig() }
             .onFailure { HakaiLog.warn(LogArea.SEARCH, "client config scrape failed", it) }
             .getOrNull()
-        val config = scraped ?: ClientConfig(FALLBACK_API_KEY, FALLBACK_CLIENT_VERSION, null)
+        val config = scraped
+            ?: ClientConfig(FALLBACK_API_KEY, FALLBACK_CLIENT_VERSION, null, System.currentTimeMillis() + FAILED_CONFIG_TTL_MS)
         cachedConfig = config
         config
     }
@@ -361,10 +375,13 @@ class InnerTubeClient @Inject constructor(
         }
         val apiKey = API_KEY_REGEX.find(html)?.groupValues?.get(1) ?: return null
         val clientVersion = CLIENT_VERSION_REGEX.find(html)?.groupValues?.get(1) ?: return null
-        return ClientConfig(apiKey, clientVersion, visitorData(html))
+        return ClientConfig(apiKey, clientVersion, visitorData(html), System.currentTimeMillis() + CONFIG_TTL_MS)
     }
 
     private companion object {
+        /** A visitor id is not kept for the life of the process: it is what goes bad. */
+        const val CONFIG_TTL_MS = 6L * 60 * 60 * 1000
+        const val FAILED_CONFIG_TTL_MS = 5L * 60 * 1000
         const val STREAMING_TIMEOUT_S = 10L
         const val SCRAPE_TIMEOUT_S = 8L
         const val BASE_URL = "https://www.youtube.com/youtubei/v1"
