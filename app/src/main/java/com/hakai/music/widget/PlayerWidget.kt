@@ -11,12 +11,17 @@ import android.widget.RemoteViews
 import com.hakai.music.MainActivity
 import com.hakai.music.R
 
-/** What the widget shows: the song, whether it plays, and its cover once loaded. */
+/**
+ * What the widgets show: the song, whether it plays, and its cover once loaded — [cover] at the
+ * square widget's size, [thumb] at the strip's. Each travels to the launcher in a binder call
+ * capped near 1 MB, so neither is bigger than its widget needs.
+ */
 data class WidgetSnapshot(
     val title: String,
     val artist: String?,
     val playing: Boolean,
     val cover: Bitmap?,
+    val thumb: Bitmap?,
 )
 
 /**
@@ -33,12 +38,17 @@ class PlayerWidget : AppWidgetProvider() {
         /** The last song shown, so a widget placed mid-song shows it at once. */
         @Volatile private var last: WidgetSnapshot? = null
 
+        /** Redraws every placed widget, the strip and the square alike. */
         fun render(context: Context, snapshot: WidgetSnapshot?) {
             last = snapshot
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, PlayerWidget::class.java))
-            if (ids.isNotEmpty()) manager.updateAppWidget(ids, views(context, snapshot))
+            val strips = manager.getAppWidgetIds(ComponentName(context, PlayerWidget::class.java))
+            if (strips.isNotEmpty()) manager.updateAppWidget(strips, views(context, snapshot))
+            val squares = manager.getAppWidgetIds(ComponentName(context, PlayerSquareWidget::class.java))
+            if (squares.isNotEmpty()) manager.updateAppWidget(squares, PlayerSquareWidget.views(context, snapshot))
         }
+
+        internal val lastSnapshot: WidgetSnapshot? get() = last
 
         private fun views(context: Context, snapshot: WidgetSnapshot?): RemoteViews =
             RemoteViews(context.packageName, R.layout.widget_player).apply {
@@ -47,8 +57,8 @@ class PlayerWidget : AppWidgetProvider() {
                     R.id.widget_artist,
                     if (snapshot == null) context.getString(R.string.widget_tap_to_open) else snapshot.artist.orEmpty(),
                 )
-                if (snapshot?.cover != null) {
-                    setImageViewBitmap(R.id.widget_cover, snapshot.cover)
+                if (snapshot?.thumb != null) {
+                    setImageViewBitmap(R.id.widget_cover, snapshot.thumb)
                 } else {
                     setImageViewResource(R.id.widget_cover, android.R.color.transparent)
                 }
@@ -70,14 +80,14 @@ class PlayerWidget : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_previous, action(context, WidgetActionReceiver.PREVIOUS))
             }
 
-        private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+        internal fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        private fun action(context: Context, name: String): PendingIntent = PendingIntent.getBroadcast(
+        internal fun action(context: Context, name: String): PendingIntent = PendingIntent.getBroadcast(
             context,
             name.hashCode(),
             Intent(context, WidgetActionReceiver::class.java).setAction(name),

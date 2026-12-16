@@ -2,6 +2,7 @@ package com.hakai.music.widget
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.core.graphics.scale
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import coil3.SingletonImageLoader
@@ -29,6 +30,7 @@ class PlayerWidgetUpdater(private val context: Context) {
     private var coverJob: Job? = null
     private var coverFor: String? = null
     private var cover: Bitmap? = null
+    private var thumb: Bitmap? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -70,6 +72,7 @@ class PlayerWidgetUpdater(private val context: Context) {
         if (artwork != coverFor) {
             coverFor = artwork
             cover = null
+            thumb = null
             loadCover(artwork)
         }
         PlayerWidget.render(context, snapshot(metadata, current.isPlaying))
@@ -80,9 +83,14 @@ class PlayerWidgetUpdater(private val context: Context) {
         artist = metadata.artist?.toString(),
         playing = playing,
         cover = cover,
+        thumb = thumb,
     )
 
-    /** Covers load once per song, small: a widget bitmap travels to the launcher in a binder call. */
+    /**
+     * Covers load once per song, as small as the widgets allow: a widget bitmap travels to the
+     * launcher in a binder call. The square's is kept at 16 bits a pixel, half the bytes of the
+     * usual 32, which a photo of a cover does not show; the strip gets a scaled copy.
+     */
     private fun loadCover(url: String?) {
         coverJob?.cancel()
         if (url == null) return
@@ -94,13 +102,15 @@ class PlayerWidgetUpdater(private val context: Context) {
                 .build()
             val bitmap = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()
             if (bitmap != null && coverFor == url) {
-                cover = bitmap
+                cover = bitmap.copy(Bitmap.Config.RGB_565, false) ?: bitmap
+                thumb = bitmap.scale(THUMB_PX, THUMB_PX * bitmap.height / bitmap.width.coerceAtLeast(1))
                 push()
             }
         }
     }
 
     private companion object {
-        const val COVER_PX = 192
+        const val COVER_PX = 384
+        const val THUMB_PX = 160
     }
 }

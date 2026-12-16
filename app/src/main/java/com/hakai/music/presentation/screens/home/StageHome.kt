@@ -60,7 +60,11 @@ import com.hakai.music.presentation.components.rememberTrackNames
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ErrorState
 import com.hakai.music.presentation.components.FilterChipRow
-import com.hakai.music.presentation.components.LoadingState
+import com.hakai.music.presentation.components.ShelfSkeleton
+import com.hakai.music.presentation.components.SkeletonBlock
+import com.hakai.music.presentation.components.SkeletonLine
+import com.hakai.music.presentation.components.TrackRowSkeleton
+import com.hakai.music.presentation.components.loadingSemantics
 import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.components.squareCover
@@ -104,6 +108,7 @@ internal fun StageHomeScreen(
             item(key = "billboard") {
                 Billboard(
                     track = featured,
+                    loading = state == UiState.Loading,
                     returning = content?.recent?.isNotEmpty() == true,
                     onSearchClick = onSearchClick,
                     onPlay = { featured?.let(onPlayRadio) },
@@ -122,7 +127,23 @@ internal fun StageHomeScreen(
             }
 
             when (val current = state) {
-                UiState.Loading -> item(key = "loading") { LoadingState() }
+                // The page's own shape while it loads: a shelf of covers and the start of the
+                // chart, where the real ones will land.
+                UiState.Loading -> item(key = "loading") {
+                    val label = stringResource(R.string.state_loading)
+                    Column(
+                        modifier = Modifier.loadingSemantics(label),
+                        verticalArrangement = Arrangement.spacedBy(28.dp),
+                    ) {
+                        ShelfSkeleton(card = CARD, gutter = gutter)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SkeletonLine(0.36f, Modifier.padding(horizontal = gutter).padding(bottom = 8.dp), height = 18.dp)
+                            repeat(LOADING_ROWS) {
+                                TrackRowSkeleton(Modifier.padding(horizontal = gutter - HakaiTheme.spacing.xs))
+                            }
+                        }
+                    }
+                }
                 UiState.Empty -> item(key = "empty") { EmptyState(stringResource(R.string.state_nothing_here)) }
                 UiState.Offline -> item(key = "offline") {
                     ErrorState(stringResource(R.string.error_network_unavailable), onRetry = viewModel::retry)
@@ -175,6 +196,7 @@ internal fun StageHomeScreen(
 @Composable
 private fun Billboard(
     track: Track?,
+    loading: Boolean,
     returning: Boolean,
     onSearchClick: () -> Unit,
     onPlay: () -> Unit,
@@ -199,6 +221,9 @@ private fun Billboard(
                 IconButton(onClick = onSearchClick) {
                     Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.nav_search), tint = Color.White)
                 }
+            }
+            if (track == null && loading) {
+                BillboardSkeleton()
             }
             if (track != null) {
                 val names = rememberTrackNames(track)
@@ -263,6 +288,27 @@ private fun Billboard(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+}
+
+/** The billboard's layout before its song is known: cover, greeting, title, artist, buttons. */
+@Composable
+private fun BillboardSkeleton() {
+    Column {
+        Spacer(Modifier.height(12.dp))
+        SkeletonBlock(Modifier.fillMaxWidth(0.6f).aspectRatio(1f), MaterialTheme.shapes.medium)
+        Spacer(Modifier.height(20.dp))
+        SkeletonLine(0.5f, height = 12.dp)
+        Spacer(Modifier.height(12.dp))
+        SkeletonLine(0.78f, height = 30.dp)
+        Spacer(Modifier.height(10.dp))
+        SkeletonLine(0.4f, height = 16.dp)
+        Spacer(Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonBlock(Modifier.width(96.dp).height(42.dp), PillShape)
+            SkeletonBlock(Modifier.width(84.dp).height(42.dp), PillShape)
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -371,4 +417,5 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
 }
 
 private val CARD = 148.dp
+private const val LOADING_ROWS = 5
 

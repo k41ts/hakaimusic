@@ -46,7 +46,9 @@ import com.hakai.music.presentation.components.Artwork
 import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ErrorState
 import com.hakai.music.presentation.components.FilterChipRow
-import com.hakai.music.presentation.components.LoadingState
+import com.hakai.music.presentation.components.ShelfSkeleton
+import com.hakai.music.presentation.components.TrackRowSkeleton
+import com.hakai.music.presentation.components.loadingSemantics
 import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.components.TrackActionsHost
 import com.hakai.music.presentation.components.TrackRow
@@ -82,7 +84,18 @@ fun HomeScreen(
         )
 
         when (val current = state) {
-            UiState.Loading -> LoadingState()
+            UiState.Loading -> {
+                val label = stringResource(R.string.state_loading)
+                Column(
+                    modifier = Modifier.loadingSemantics(label).padding(top = HakaiTheme.spacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(HakaiTheme.spacing.md),
+                ) {
+                    ShelfSkeleton(card = FEATURED_CARD_WIDTH, gutter = HakaiTheme.spacing.lg)
+                    repeat(5) {
+                        TrackRowSkeleton(Modifier.padding(horizontal = HakaiTheme.spacing.md), cover = 52.dp)
+                    }
+                }
+            }
             UiState.Empty -> EmptyState(stringResource(R.string.state_nothing_here))
             UiState.Offline -> ErrorState(
                 message = stringResource(R.string.error_network_unavailable),

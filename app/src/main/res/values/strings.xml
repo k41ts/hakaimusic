@@ -13,6 +13,8 @@
     <string name="cd_next">Next track</string>
     <string name="cd_previous">Previous track</string>
     <string name="widget_description">The song playing now, with play, next and previous</string>
+    <string name="widget_square_label">HakaiMusic (square)</string>
+    <string name="widget_square_description">The cover of the song playing now, with play and next</string>
     <string name="widget_nothing_playing">Nothing playing</string>
     <string name="widget_tap_to_open">Tap to open HakaiMusic</string>
     <string name="cd_shuffle">Shuffle</string>

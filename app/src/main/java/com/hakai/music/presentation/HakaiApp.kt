@@ -1,5 +1,7 @@
 package com.hakai.music.presentation
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -120,6 +122,16 @@ fun HakaiApp(
 
     fun openNowPlaying() {
         navController.navigate(NowPlayingRoute)
+    }
+
+    // Back on the first screen, with nothing left to pop, used to finish the activity. Android
+    // then played its back-to-home preview: the whole window shrank and floated under the finger,
+    // and on many launchers vanished at the end instead of flying into its icon. A music app is
+    // put away, not closed: the task goes to the background with the normal close animation, and
+    // comes back as it was, player and all.
+    val activity = LocalActivity.current
+    BackHandler(enabled = backStackEntry != null && navController.previousBackStackEntry == null) {
+        activity?.moveTaskToBack(true)
     }
 
     LaunchedEffect(deepLink) {
