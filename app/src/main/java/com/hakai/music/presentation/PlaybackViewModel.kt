@@ -141,6 +141,13 @@ class PlaybackViewModel @Inject constructor(
     fun play(tracks: List<Track>, startIndex: Int = 0) = controller.playNow(tracks, startIndex)
 
     /**
+     * A song tapped on a Home shelf. The shelf was picked for the listener, not by them, so the rest
+     * of it is Up next's own: it plays as before, and the Up next switch can swap it.
+     */
+    fun playFromShelf(tracks: List<Track>, startIndex: Int) =
+        controller.playNow(tracks, startIndex, asSuggestions = true)
+
+    /**
      * Plays one track and builds the queue behind it from recommendations.
      *
      * For a list the user chose — a playlist, an album, Top Daily — the list *is* the queue, and

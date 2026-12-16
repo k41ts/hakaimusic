@@ -33,6 +33,7 @@ import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ScreenHeader
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.components.UpNextModeChips
+import com.hakai.music.presentation.components.UpNextModeNote
 import com.hakai.music.presentation.theme.HakaiTheme
 
 @Composable
@@ -71,6 +72,7 @@ fun QueueScreen(
             onSelect = viewModel::setUpNextMode,
             modifier = Modifier.padding(bottom = HakaiTheme.spacing.md),
         )
+        UpNextModeNote(queue.items.drop(queue.currentIndex + 1))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

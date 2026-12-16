@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.IntOffset
 import coil3.compose.AsyncImage
 import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.components.UpNextModeChips
+import com.hakai.music.presentation.components.UpNextModeNote
 import com.hakai.music.presentation.components.squareCover
 import com.hakai.music.presentation.theme.LocalPlayingAccent
 import androidx.compose.foundation.clickable
@@ -691,6 +692,7 @@ private fun StageUpNext(viewModel: PlaybackViewModel, onOpenQueue: () -> Unit) {
         onSelect = viewModel::setUpNextMode,
         modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
     )
+    UpNextModeNote(upcoming)
     if (upcoming.isEmpty()) {
         Text(
             if (mode == UpNextMode.ARTIST) "More by this artist is on its way." else "Similar songs are on their way.",

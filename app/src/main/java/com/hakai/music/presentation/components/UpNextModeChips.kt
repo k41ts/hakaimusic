@@ -1,10 +1,14 @@
 package com.hakai.music.presentation.components
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hakai.music.domain.model.QueueItem
 import com.hakai.music.domain.model.Track
 import com.hakai.music.domain.model.UpNextMode
 import com.hakai.music.domain.recommendation.TrackMetadata
@@ -35,5 +39,20 @@ fun UpNextModeChips(
         onSelect = onSelect,
         modifier = modifier,
         contentPadding = contentPadding,
+    )
+}
+
+/**
+ * Said when the switch has nothing to swap yet: everything ahead was chosen by the listener (a
+ * playlist, an album, songs they queued), and that stays. Without this the switch looks broken.
+ */
+@Composable
+fun UpNextModeNote(upcoming: List<QueueItem>, modifier: Modifier = Modifier) {
+    if (upcoming.isEmpty() || upcoming.any { it.suggested }) return
+    Text(
+        "Your list plays first. After it, Up next follows this choice.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(bottom = 8.dp),
     )
 }

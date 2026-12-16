@@ -16,7 +16,11 @@ interface PlaybackController {
 
     val queue: StateFlow<QueueSnapshot>
 
-    fun playNow(tracks: List<Track>, startIndex: Int = 0)
+    /**
+     * [asSuggestions]: the list was picked for the listener (a Home shelf), not by them, so every
+     * song but the one tapped counts as Up next's own and follows its mode.
+     */
+    fun playNow(tracks: List<Track>, startIndex: Int = 0, asSuggestions: Boolean = false)
 
     fun togglePlayPause()
 

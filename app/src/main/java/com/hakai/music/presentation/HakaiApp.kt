@@ -1,8 +1,10 @@
 package com.hakai.music.presentation
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,9 +26,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -124,14 +135,38 @@ fun HakaiApp(
         navController.navigate(NowPlayingRoute)
     }
 
-    // Back on the first screen, with nothing left to pop, used to finish the activity. Android
-    // then played its back-to-home preview: the whole window shrank and floated under the finger,
-    // and on many launchers vanished at the end instead of flying into its icon. A music app is
-    // put away, not closed: the task goes to the background with the normal close animation, and
-    // comes back as it was, player and all.
+    // Back on the first screen, with nothing left to pop, puts the app away rather than closing
+    // it: the task goes to the background and comes back as it was, player and all. Before it
+    // goes, the app slides down out of sight, following the finger during a back swipe, so
+    // leaving looks like the player sheet closing rather than the launcher's shrink-into-icon.
+    // The launcher still animates the (now empty) window afterwards; an app cannot change that.
     val activity = LocalActivity.current
-    BackHandler(enabled = backStackEntry != null && navController.previousBackStackEntry == null) {
-        activity?.moveTaskToBack(true)
+    val exitScope = rememberCoroutineScope()
+    val exitOffset = remember { Animatable(0f) }
+    var screenHeight by remember { mutableFloatStateOf(0f) }
+    val exitMs = scaledDuration(ROOT_EXIT_MS, motionScale)
+    PredictiveBackHandler(
+        enabled = backStackEntry != null && navController.previousBackStackEntry == null,
+    ) { progress ->
+        try {
+            progress.collect { event ->
+                exitOffset.snapTo(event.progress * screenHeight * ROOT_EXIT_PREVIEW)
+            }
+            if (exitMs > 0) exitOffset.animateTo(screenHeight, tween(exitMs, easing = FastOutLinearInEasing))
+            // Nothing to move back to (rare): show the app again instead of a blank screen.
+            if (activity?.moveTaskToBack(true) != true) exitOffset.snapTo(0f)
+        } catch (e: CancellationException) {
+            // The swipe was taken back; this coroutine is already cancelled, so settle elsewhere.
+            exitScope.launch {
+                exitOffset.animateTo(0f, tween(scaledDuration(PLAYER_TRANSITION_MS, motionScale)))
+            }
+            throw e
+        }
+    }
+    // The composition outlives the trip to the background; without this the app would reopen
+    // slid off screen, showing only black.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        exitScope.launch { exitOffset.snapTo(0f) }
     }
 
     LaunchedEffect(deepLink) {
@@ -153,7 +188,13 @@ fun HakaiApp(
     }
 
     CompositionLocalProvider(LocalPlayingAccent provides playingAccent) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { screenHeight = it.height.toFloat() }
+            .graphicsLayer { translationY = exitOffset.value },
+        color = MaterialTheme.colorScheme.background,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(
                 LocalChromeInset provides chromeInset(showBottomBar, showMiniPlayer),
@@ -166,7 +207,7 @@ fun HakaiApp(
                     composable<HomeRoute> {
                         HomeScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
-                            onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
+                            onPlay = { tracks, index -> playbackViewModel.playFromShelf(tracks, index) },
                             onSeeAllClick = { navController.navigate(LibraryRoute) },
                             onSearchClick = { navController.navigate(SearchRoute) },
                             onPlayRadio = playbackViewModel::playWithRecommendations,
@@ -412,6 +453,10 @@ private fun chromeInset(showBottomBar: Boolean, showMiniPlayer: Boolean): Dp {
 
 /** One duration for the whole minimize, so the two halves of it stay in step. */
 private const val PLAYER_TRANSITION_MS = 260
+/** Putting the app away from the first screen: the slide down and out. */
+private const val ROOT_EXIT_MS = 240
+/** How far down, as a share of the screen, a back swipe drags the app before it is let go. */
+private const val ROOT_EXIT_PREVIEW = 0.2f
 
 /** The chrome gets out of the way quickly; the opening player covers it either way. */
 private const val CHROME_EXIT_MS = 90

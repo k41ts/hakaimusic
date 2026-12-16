@@ -100,10 +100,13 @@ class MediaControllerPlaybackController @Inject constructor(
             ?: AppError.PlaybackUnavailable
     }
 
-    override fun playNow(tracks: List<Track>, startIndex: Int) {
+    override fun playNow(tracks: List<Track>, startIndex: Int, asSuggestions: Boolean) {
         if (tracks.isEmpty()) return
         withController { player ->
-            player.setMediaItems(tracks.map { it.toMediaItem() }, startIndex, 0L)
+            val items = tracks.mapIndexed { index, track ->
+                track.toMediaItem(suggested = asSuggestions && index != startIndex)
+            }
+            player.setMediaItems(items, startIndex, 0L)
             player.prepare()
             player.play()
         }
