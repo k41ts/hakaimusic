@@ -187,22 +187,46 @@ class DefaultRecommendationRepository @Inject constructor(
         // No artist to tell apart from the rest: the plain queue is the honest answer to both.
         if (identity.artists.isEmpty()) return seeded(seed, limit, RecommendationSurface.QUEUE)
         return when (mode) {
-            // Asked for twice as many, because the seed's own artist is about half of a queue.
-            UpNextMode.SIMILAR -> seeded(seed, limit * 2, RecommendationSurface.QUEUE)
-                .keep(limit) { !isByArtist(it, identity) }
+            UpNextMode.SIMILAR -> radio(seed, identity, limit)
             // An artist runs out of distinct songs quickly; similar picks keep the music going.
             UpNextMode.ARTIST -> {
                 val own = fromArtist(seed, identity, limit)
                 if (own.tracks.size >= limit / 2) {
                     own
                 } else {
-                    val similar = seeded(seed, limit * 2, RecommendationSurface.QUEUE)
-                        .keep(limit - own.tracks.size) { !isByArtist(it, identity) }
+                    val similar = radio(seed, identity, limit - own.tracks.size)
                     RankedRecommendations(own.tracks + similar.tracks, own.explanations + similar.explanations)
                 }
             }
         }
     }
+
+    /**
+     * Songs like [seed] by other artists: YouTube Music's own radio for the song, in its order.
+     *
+     * Nothing else is mixed in. The taste pool behind Home is the week's hits, and folding it in is
+     * what put "As It Was" and "Starboy" behind "Glimpse of Us": the radio follows the song's mood,
+     * the pool does not. The listener's own "Not interested" and non-music still drop out.
+     */
+    private suspend fun radio(seed: Track, identity: TrackIdentity, limit: Int): RankedRecommendations =
+        withContext(ioDispatcher) {
+            val profile = profileNow(nowPlaying = seed)
+            val excluded = identity.aliasTrackIds + identity.baseAliasIds
+            val seen = mutableSetOf<String>()
+            val tracks = orEmpty { catalogRepository.getRelated(seed.id, null).tracks() }
+                .asSequence()
+                .filter { it.id != seed.id && !profile.isRejected(it.id) }
+                .filter { ContentClassifier.classify(it).type.isMusic }
+                .filter { !isByArtist(it, identity) }
+                .filter { track ->
+                    val same = TrackMetadata.of(track)
+                    same.normalizedTrackId !in excluded && seen.add(same.normalizedTrackId)
+                }
+                .take(limit)
+                .toList()
+            HakaiLog.info(LogArea.SEARCH) { "radio for ${seed.id}: ${tracks.size} songs" }
+            RankedRecommendations(tracks, emptyList())
+        }
 
     /**
      * More by the seed's artist: their songs searched for directly, ranked by the same engine with
