@@ -47,6 +47,11 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.foundation.background
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
@@ -203,8 +208,14 @@ fun HakaiApp(
                     navController = navController,
                     startDestination = HomeRoute,
                     modifier = Modifier.fillMaxSize(),
+                    // Going back slides the screen down and away, over the one underneath, which
+                    // is already in place. A back swipe drags it down with the finger.
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = { slideOutVertically(tween(playerTransitionMs)) { it } },
+                    predictivePopEnterTransition = { EnterTransition.None },
+                    predictivePopExitTransition = { slideOutVertically { it } },
                 ) {
-                    composable<HomeRoute> {
+                    screen<HomeRoute> {
                         HomeScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onPlay = { tracks, index -> playbackViewModel.playFromShelf(tracks, index) },
@@ -214,7 +225,7 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<SearchRoute> {
+                    screen<SearchRoute> {
                         SearchScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onSubmit = { query, filter -> navController.navigate(SearchResultsRoute(query, filter.name)) },
@@ -225,7 +236,7 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<MoodRoute> { entry ->
+                    screen<MoodRoute> { entry ->
                         val route = entry.toRoute<MoodRoute>()
                         MoodScreen(
                             params = route.params,
@@ -235,7 +246,7 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<SearchResultsRoute> { entry ->
+                    screen<SearchResultsRoute> { entry ->
                         val route = entry.toRoute<SearchResultsRoute>()
                         SearchResultsScreen(
                             query = route.query,
@@ -248,7 +259,7 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<LibraryRoute> {
+                    screen<LibraryRoute> {
                         LibraryScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
@@ -257,21 +268,21 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<WrappedRoute> {
+                    screen<WrappedRoute> {
                         WrappedScreen(
                             onClose = navController::popBackStack,
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         )
                     }
 
-                    composable<DownloadsRoute> {
+                    screen<DownloadsRoute> {
                         DownloadsScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         )
                     }
 
-                    composable<SettingsRoute> {
+                    screen<SettingsRoute> {
                         SettingsScreen(
                             contentPadding = shellPadding(showBottomBar, showMiniPlayer),
                         )
@@ -292,11 +303,11 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<QueueRoute> {
+                    screen<QueueRoute> {
                         QueueScreen(onBack = navController::popBackStack)
                     }
 
-                    composable<PlaylistRoute> { entry ->
+                    screen<PlaylistRoute> { entry ->
                         val route = entry.toRoute<PlaylistRoute>()
                         PlaylistScreen(
                             playlistId = route.playlistId,
@@ -306,7 +317,7 @@ fun HakaiApp(
                         )
                     }
 
-                    composable<ChannelRoute> { entry ->
+                    screen<ChannelRoute> { entry ->
                         val route = entry.toRoute<ChannelRoute>()
                         ChannelScreen(
                             channelId = route.channelId,
@@ -471,3 +482,22 @@ private fun NavDestination.hierarchyHasRoute(destination: TopLevelDestination): 
             TopLevelDestination.SETTINGS -> node.hasRoute(SettingsRoute::class)
         }
     }
+
+/**
+ * A destination with the app's background under it. Screens draw straight onto the shell, which is
+ * fine while one stands still, but sliding one down over another would show both at once.
+ */
+private inline fun <reified T : Any> NavGraphBuilder.screen(
+    noinline content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit,
+) {
+    composable<T> { entry ->
+        val scope = this
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            scope.content(entry)
+        }
+    }
+}
