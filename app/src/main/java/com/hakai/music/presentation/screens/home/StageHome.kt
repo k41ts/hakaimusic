@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
@@ -70,6 +71,15 @@ import com.hakai.music.presentation.components.TrackRow
 import com.hakai.music.presentation.components.squareCover
 import com.hakai.music.presentation.theme.HakaiTheme
 import com.hakai.music.presentation.theme.PillShape
+import com.hakai.music.presentation.theme.LocalIsTv
+import com.hakai.music.presentation.theme.tvFocusRing
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import java.util.Calendar
 
 /**
@@ -100,6 +110,17 @@ internal fun StageHomeScreen(
     }
     val gutter = HakaiTheme.spacing.lg
 
+    // Television: the remote starts on Play. Once only, or scrolling back up would yank it there.
+    val tv = LocalIsTv.current
+    val playFocus = remember { FocusRequester() }
+    var greeted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(tv, featured != null) {
+        if (tv && !greeted && featured != null) {
+            greeted = true
+            playFocus.requestFocus()
+        }
+    }
+
     TrackActionsHost { onTrackMenu ->
         LazyColumn(
             contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
@@ -110,6 +131,7 @@ internal fun StageHomeScreen(
                     track = featured,
                     loading = state == UiState.Loading,
                     returning = content?.recent?.isNotEmpty() == true,
+                    playFocus = playFocus,
                     onSearchClick = onSearchClick,
                     onPlay = { featured?.let(onPlayRadio) },
                     onMore = { featured?.let { onTrackMenu(it, null) } },
@@ -198,10 +220,12 @@ private fun Billboard(
     track: Track?,
     loading: Boolean,
     returning: Boolean,
+    playFocus: FocusRequester,
     onSearchClick: () -> Unit,
     onPlay: () -> Unit,
     onMore: () -> Unit,
 ) {
+    val tv = LocalIsTv.current
     Box(modifier = Modifier.fillMaxWidth()) {
         if (track?.thumbnailUrl != null) {
             // The cover, blurred across the whole billboard and sinking to black: the light of Home.
@@ -218,76 +242,104 @@ private fun Billboard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("HAKAI", style = HakaiTheme.decor.wordmark, color = Color.White, modifier = Modifier.weight(1f))
-                IconButton(onClick = onSearchClick) {
-                    Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.nav_search), tint = Color.White)
+                // On a television, Search is in the rail.
+                if (!tv) {
+                    IconButton(onClick = onSearchClick) {
+                        Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.nav_search), tint = Color.White)
+                    }
                 }
             }
             if (track == null && loading) {
                 BillboardSkeleton()
             }
             if (track != null) {
-                val names = rememberTrackNames(track)
-                Spacer(Modifier.height(12.dp))
-                Artwork(
-                    url = track.thumbnailUrl,
-                    fallbackText = track.title,
-                    shape = MaterialTheme.shapes.medium,
-                    large = true,
-                    modifier = Modifier
-                        .fillMaxWidth(0.6f)
-                        .aspectRatio(1f)
-                        .shadow(24.dp, MaterialTheme.shapes.medium),
-                )
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = "${greeting()}. " + if (returning) "Pick up where you left off." else "Something to start with.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = HakaiTheme.colors.textSecondary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = names.title,
-                    style = MaterialTheme.typography.displayLarge,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = names.artist,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        modifier = Modifier
-                            .clip(PillShape)
-                            .background(Color.White)
-                            .clickable(onClick = onPlay)
-                            .padding(horizontal = 22.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
-                        Text("Play", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    }
-                    Text(
-                        text = "More",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        modifier = Modifier
-                            .clip(PillShape)
-                            .border(1.dp, Color(0xFF444444), PillShape)
-                            .clickable(onClick = onMore)
-                            .padding(horizontal = 22.dp, vertical = 11.dp),
+                val cover: @Composable (Modifier) -> Unit = { size ->
+                    Artwork(
+                        url = track.thumbnailUrl,
+                        fallbackText = track.title,
+                        shape = MaterialTheme.shapes.medium,
+                        large = true,
+                        modifier = size.aspectRatio(1f).shadow(24.dp, MaterialTheme.shapes.medium),
                     )
+                }
+                if (tv) {
+                    // Wide and short: the cover stands beside the words, so the first shelf shows.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        cover(Modifier.width(TV_COVER))
+                        Column(Modifier.weight(1f)) { BillboardText(track, returning, playFocus, onPlay, onMore) }
+                    }
+                } else {
+                    Spacer(Modifier.height(12.dp))
+                    cover(Modifier.fillMaxWidth(0.6f))
+                    Spacer(Modifier.height(20.dp))
+                    BillboardText(track, returning, playFocus, onPlay, onMore)
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+}
+
+@Composable
+private fun BillboardText(
+    track: Track,
+    returning: Boolean,
+    playFocus: FocusRequester,
+    onPlay: () -> Unit,
+    onMore: () -> Unit,
+) {
+    val names = rememberTrackNames(track)
+    Text(
+        text = "${greeting()}. " + if (returning) "Pick up where you left off." else "Something to start with.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = HakaiTheme.colors.textSecondary,
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = names.title,
+        style = MaterialTheme.typography.displayLarge,
+        color = Color.White,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        text = names.artist,
+        style = MaterialTheme.typography.titleMedium,
+        color = Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(18.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .focusRequester(playFocus)
+                .tvFocusRing(PillShape)
+                .clip(PillShape)
+                .background(Color.White)
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 22.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
+            Text("Play", color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        Text(
+            text = "More",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            modifier = Modifier
+                .tvFocusRing(PillShape)
+                .clip(PillShape)
+                .border(1.dp, Color(0xFF444444), PillShape)
+                .clickable(onClick = onMore)
+                .padding(horizontal = 22.dp, vertical = 11.dp),
+        )
     }
 }
 
@@ -351,7 +403,18 @@ private fun Shelf(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ShelfHeader(title, subtitle)
+        // Playing a song moves its card to the front of "Jump back in", which on a television takes
+        // the remote's focus out of sight with it. Follow it there.
+        val listState = rememberLazyListState()
+        val tv = LocalIsTv.current
+        var first by remember { mutableStateOf(tracks.firstOrNull()?.id) }
+        LaunchedEffect(tracks) {
+            val now = tracks.firstOrNull()?.id
+            if (tv && now != first) listState.scrollToItem(0)
+            first = now
+        }
         LazyRow(
+            state = listState,
             contentPadding = PaddingValues(horizontal = HakaiTheme.spacing.lg),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -363,7 +426,16 @@ private fun Shelf(
 @Composable
 private fun SquareCard(track: Track, onClick: () -> Unit, onMenu: () -> Unit) {
     val names = rememberTrackNames(track)
-    Column(modifier = Modifier.width(CARD).clickable(onClick = onClick)) {
+    val tv = LocalIsTv.current
+    Column(
+        modifier = Modifier
+            .width(CARD)
+            // A button inside a card is a second stop on every step along the shelf, so on a
+            // television holding OK opens the menu instead.
+            .then(
+                if (tv) Modifier.combinedClickable(onClick = onClick, onLongClick = onMenu) else Modifier.clickable(onClick = onClick),
+            ),
+    ) {
         Box {
             Artwork(
                 url = track.thumbnailUrl,
@@ -372,7 +444,7 @@ private fun SquareCard(track: Track, onClick: () -> Unit, onMenu: () -> Unit) {
                 modifier = Modifier.size(CARD),
             )
             // A 48dp touch target around a 30dp dot: IconButton would draw the dot at its own 48dp.
-            Box(
+            if (!tv) Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(48.dp)
@@ -417,5 +489,6 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
 }
 
 private val CARD = 148.dp
+private val TV_COVER = 168.dp
 private const val LOADING_ROWS = 5
 

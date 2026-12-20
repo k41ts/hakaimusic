@@ -92,6 +92,18 @@ import com.hakai.music.presentation.theme.rememberCoverAccent
 import com.hakai.music.presentation.theme.rememberMotionScale
 import com.hakai.music.presentation.theme.scaledDuration
 import com.hakai.music.presentation.theme.LocalChromeInset
+import com.hakai.music.presentation.theme.LocalIsTv
+import com.hakai.music.presentation.components.TV_RAIL_WIDTH
+import com.hakai.music.presentation.components.TvRail
+import androidx.compose.animation.fadeIn as enterFade
+import androidx.compose.animation.fadeOut as exitFade
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
 
 @Composable
 fun HakaiApp(
@@ -133,7 +145,10 @@ fun HakaiApp(
     // Durations follow the device's own animation scale, so "Remove animations" in Android's
     // accessibility settings takes the shell's movement with it. See rememberMotionScale.
     val motionScale = rememberMotionScale()
-    val playerTransitionMs = scaledDuration(PLAYER_TRANSITION_MS, motionScale)
+    val tv = LocalIsTv.current
+    // A television swaps screens outright: its GPU is weak, and the remote can only move to the new
+    // screen once the old one is gone.
+    val playerTransitionMs = if (tv) 0 else scaledDuration(PLAYER_TRANSITION_MS, motionScale)
     val chromeExitMs = scaledDuration(CHROME_EXIT_MS, motionScale)
 
     fun openNowPlaying() {
@@ -158,6 +173,9 @@ fun HakaiApp(
                 exitOffset.snapTo(event.progress * screenHeight * ROOT_EXIT_PREVIEW)
             }
             if (exitMs > 0) exitOffset.animateTo(screenHeight, tween(exitMs, easing = FastOutLinearInEasing))
+            // A television has no swipe to close an app with, so Back out of Home is how one is
+            // closed, and the music goes with it. The remote's Home button keeps it playing.
+            if (tv) playbackViewModel.closePlayback()
             // Nothing to move back to (rare): show the app again instead of a blank screen.
             if (activity?.moveTaskToBack(true) != true) exitOffset.snapTo(0f)
         } catch (e: CancellationException) {
@@ -192,6 +210,35 @@ fun HakaiApp(
         if (deepLink != null) onDeepLinkHandled()
     }
 
+    // A remote always needs something selected, and a screen takes its focus with it when it goes.
+    val screenFocus = remember { FocusRequester() }
+    var screenHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(backStackEntry?.id, tv) {
+        if (!tv || backStackEntry == null) return@LaunchedEffect
+        repeat(TV_FOCUS_TRIES) { attempt ->
+            delay(TV_FOCUS_RETRY_MS)
+            val focused = screenHasFocus || screenFocus.requestFocus()
+            // Not the first time: that can still be the old screen, about to go.
+            if (focused && attempt >= TV_FOCUS_SETTLE) return@LaunchedEffect
+        }
+    }
+
+    fun openTab(destination: TopLevelDestination) {
+        // Home is the graph's start destination, so every other tab's back stack is saved *under*
+        // it. Navigating to Home with restoreState therefore restored the very tab the user was
+        // trying to leave, and the Home button looked dead. Popping back to it says the same
+        // thing without the aliasing.
+        if (destination == TopLevelDestination.HOME) {
+            navController.popBackStack(HomeRoute, inclusive = false)
+        } else {
+            navController.navigate(destination.route) {
+                popUpTo(HomeRoute) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalPlayingAccent provides playingAccent) {
     Surface(
         modifier = Modifier
@@ -202,16 +249,32 @@ fun HakaiApp(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(
-                LocalChromeInset provides chromeInset(showBottomBar, showMiniPlayer),
+                LocalChromeInset provides chromeInset(showBottomBar && !tv, showMiniPlayer && !tv),
             ) {
                 NavHost(
                     navController = navController,
                     startDestination = HomeRoute,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (tv) {
+                                Modifier
+                                    .padding(start = if (isWrappedRoute) 0.dp else TV_RAIL_WIDTH)
+                                    .onFocusChanged { screenHasFocus = it.hasFocus }
+                                    .focusRequester(screenFocus)
+                                    .focusGroup()
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    enterTransition = { if (tv) EnterTransition.None else enterFade(tween(SCREEN_FADE_MS)) },
+                    exitTransition = { if (tv) ExitTransition.None else exitFade(tween(SCREEN_FADE_MS)) },
                     // Going back slides the screen down and away, over the one underneath, which
                     // is already in place. A back swipe drags it down with the finger.
                     popEnterTransition = { EnterTransition.None },
-                    popExitTransition = { slideOutVertically(tween(playerTransitionMs)) { it } },
+                    popExitTransition = {
+                        if (tv) ExitTransition.None else slideOutVertically(tween(playerTransitionMs)) { it }
+                    },
                     predictivePopEnterTransition = { EnterTransition.None },
                     predictivePopExitTransition = { slideOutVertically { it } },
                 ) {
@@ -330,6 +393,16 @@ fun HakaiApp(
                 }
             }
 
+            if (tv && !isWrappedRoute) {
+                TvRail(
+                    destinations = TopLevelDestination.entries,
+                    selected = selected,
+                    playing = currentTrack.takeIf { hasTrack },
+                    onSelect = ::openTab,
+                    onOpenPlayer = { if (!isFullPlayerRoute) openNowPlaying() },
+                )
+            }
+
             // Over every screen: a new version found on launch or from Settings.
             AppUpdateDialog()
 
@@ -338,7 +411,7 @@ fun HakaiApp(
             // entrance by exactly one transition is what stops the bottom bar from appearing
             // underneath a player that has not started moving yet.
             AnimatedVisibility(
-                visible = showBottomBar || showMiniPlayer,
+                visible = !tv && (showBottomBar || showMiniPlayer),
                 modifier = Modifier.align(Alignment.BottomCenter),
                 enter = slideInVertically(
                     tween(playerTransitionMs, delayMillis = playerTransitionMs),
@@ -388,22 +461,7 @@ fun HakaiApp(
                         HakaiBottomBar(
                             destinations = TopLevelDestination.entries,
                             selected = selected,
-                            onSelect = { destination ->
-                                // Home is the graph's start destination, so every other tab's back
-                                // stack is saved *under* it. Navigating to Home with restoreState
-                                // therefore restored the very tab the user was trying to leave,
-                                // and the Home button looked dead. Popping back to it says the
-                                // same thing without the aliasing.
-                                if (destination == TopLevelDestination.HOME) {
-                                    navController.popBackStack(HomeRoute, inclusive = false)
-                                } else {
-                                    navController.navigate(destination.route) {
-                                        popUpTo(HomeRoute) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
+                            onSelect = ::openTab,
                         )
                     }
                 }
@@ -437,10 +495,11 @@ private fun shellPadding(showBottomBar: Boolean, showMiniPlayer: Boolean): Paddi
     val bottom = chromeInset(showBottomBar, showMiniPlayer)
     // Memoised so the screens keep receiving the same instance. A fresh PaddingValues on every
     // recomposition is a changed parameter, which is enough to recompose an entire list.
-    return remember(spacing, bottom) {
+    val tv = LocalIsTv.current
+    return remember(spacing, bottom, tv) {
         PaddingValues(
             start = spacing.screenPadding,
-            end = spacing.screenPadding,
+            end = if (tv) 40.dp else spacing.screenPadding, // some televisions cut the edge off
             top = spacing.lg,
             bottom = bottom,
         )
@@ -457,6 +516,7 @@ private fun shellPadding(showBottomBar: Boolean, showMiniPlayer: Boolean): Paddi
 @Composable
 private fun chromeInset(showBottomBar: Boolean, showMiniPlayer: Boolean): Dp {
     val spacing = HakaiTheme.spacing
+    if (LocalIsTv.current) return spacing.xl // the rail is at the side
     val bar = if (showBottomBar) spacing.xxl * 2 + spacing.md else 0.dp
     val strip = if (showMiniPlayer) spacing.xxl * 2 else 0.dp
     return (bar + strip).takeIf { it > 0.dp } ?: spacing.lg
@@ -464,6 +524,12 @@ private fun chromeInset(showBottomBar: Boolean, showMiniPlayer: Boolean): Dp {
 
 /** One duration for the whole minimize, so the two halves of it stay in step. */
 private const val PLAYER_TRANSITION_MS = 260
+/** What Navigation uses when a transition is left out; only the television needs another. */
+private const val SCREEN_FADE_MS = 700
+private const val TV_FOCUS_RETRY_MS = 60L
+private const val TV_FOCUS_TRIES = 40
+private const val TV_FOCUS_SETTLE = 5
+
 /** Putting the app away from the first screen: the slide down and out. */
 private const val ROOT_EXIT_MS = 240
 /** How far down, as a share of the screen, a back swipe drags the app before it is let go. */

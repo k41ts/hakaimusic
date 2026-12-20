@@ -8,6 +8,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
@@ -116,7 +118,11 @@ fun HakaiTheme(
         }
     }
 
+    val context = LocalContext.current
+    val tv = remember(context) { isTelevision(context) }
+
     CompositionLocalProvider(
+        LocalIsTv provides tv,
         LocalHakaiSpacing provides HakaiSpacing(),
         LocalIsDarkTheme provides dark,
         LocalGrayscaleArtwork provides grayscaleArtwork,
@@ -135,7 +141,8 @@ fun HakaiTheme(
                 HakaiThemeStyle.AURORA -> AuroraShapes
                 HakaiThemeStyle.MONOCHROME -> MonochromeShapes
             },
-            content = content,
+            // Inside MaterialTheme, which sets its own ripple as the default indication.
+            content = { if (tv) TvFocusIndication(content) else content() },
         )
     }
 }

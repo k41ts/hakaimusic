@@ -106,6 +106,20 @@ import com.hakai.music.presentation.components.EmptyState
 import com.hakai.music.presentation.components.ScreenHeader
 import com.hakai.music.presentation.components.WaveformSeekBar
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalIsTv
+import com.hakai.music.domain.model.Track
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.hakai.music.presentation.theme.tvFocusRing
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 
 @Composable
 fun NowPlayingScreen(
@@ -266,6 +280,7 @@ private fun TransportControls(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onRepeat: () -> Unit,
+    playFocus: FocusRequester? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -299,7 +314,8 @@ private fun TransportControls(
             }
             IconButton(
             onClick = onTogglePlayPause,
-            modifier = Modifier
+            modifier = (if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier)
+                .tvFocusRing(CircleShape)
                 .size(PLAY_BUTTON_SIZE)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary),
@@ -345,12 +361,15 @@ private fun SecondaryActions(
     onDiscardDownload: () -> Unit,
     onOpenQueue: () -> Unit,
     labelled: Boolean = false,
+    leading: @Composable () -> Unit = {},
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
+        leading()
+
         LabelledIconButton(
             icon = Icons.Outlined.PlaylistAdd,
             contentDescription = stringResource(R.string.cd_add_to_playlist),
@@ -515,6 +534,69 @@ private fun StageNowPlaying(
     var tab by rememberSaveable { mutableStateOf(StageTab.UP_NEXT) }
     val current = track
 
+    val tv = LocalIsTv.current
+    val playFocus = remember { FocusRequester() }
+    LaunchedEffect(tv, current != null) { if (tv && current != null) playFocus.requestFocus() }
+
+    val controls: @Composable ColumnScope.() -> Unit = {
+        StageProgress(viewModel)
+        Spacer(Modifier.height(12.dp))
+        StageTransport(viewModel, playFocus.takeIf { tv })
+        Spacer(Modifier.height(12.dp))
+        SecondaryActions(
+            download = download,
+            onAddToPlaylist = { playlistSheetOpen = true },
+            onDownload = rememberDownloadAction(viewModel::downloadCurrentTrack),
+            onRetryDownload = viewModel::retryCurrentTrackDownload,
+            onDiscardDownload = viewModel::discardCurrentTrackDownload,
+            onOpenQueue = onOpenQueue,
+            labelled = true,
+            leading = {
+                if (tv) {
+                    LabelledIconButton(
+                        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = stringResource(if (isFavorite) R.string.cd_unfavorite else R.string.cd_favorite),
+                        label = "Favourite",
+                        onClick = viewModel::toggleFavorite,
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.height(24.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            StageTab.entries.forEach { entry ->
+                val selected = entry == tab
+                Column(
+                    modifier = Modifier
+                        .selectable(selected = selected, role = Role.Tab, onClick = { tab = entry })
+                        .padding(vertical = 8.dp, horizontal = if (tv) 8.dp else 0.dp),
+                ) {
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) Color.White else HakaiTheme.colors.textSecondary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        Modifier
+                            .height(2.dp)
+                            .width(28.dp)
+                            .background(if (selected) Color.White else Color.Transparent),
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.14f)))
+        Spacer(Modifier.height(8.dp))
+
+        when (tab) {
+            StageTab.UP_NEXT -> StageUpNext(viewModel, onOpenQueue)
+            StageTab.LYRICS -> LyricsSection()
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (current?.thumbnailUrl != null) {
             CoverWash(current.thumbnailUrl, alpha = 0.6f, modifier = Modifier.fillMaxSize())
@@ -525,7 +607,9 @@ private fun StageNowPlaying(
             )
         }
 
-        Column(
+        if (tv && current != null) {
+            TvNowPlaying(current, controls)
+        } else Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -587,52 +671,7 @@ private fun StageNowPlaying(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(20.dp))
-            StageProgress(viewModel)
-            Spacer(Modifier.height(12.dp))
-            StageTransport(viewModel)
-            Spacer(Modifier.height(12.dp))
-            SecondaryActions(
-                download = download,
-                onAddToPlaylist = { playlistSheetOpen = true },
-                onDownload = rememberDownloadAction(viewModel::downloadCurrentTrack),
-                onRetryDownload = viewModel::retryCurrentTrackDownload,
-                onDiscardDownload = viewModel::discardCurrentTrackDownload,
-                onOpenQueue = onOpenQueue,
-                labelled = true,
-            )
-            Spacer(Modifier.height(24.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                StageTab.entries.forEach { entry ->
-                    val selected = entry == tab
-                    Column(
-                        modifier = Modifier
-                            .selectable(selected = selected, role = Role.Tab, onClick = { tab = entry })
-                            .padding(vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = entry.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else HakaiTheme.colors.textSecondary,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            Modifier
-                                .height(2.dp)
-                                .width(28.dp)
-                                .background(if (selected) Color.White else Color.Transparent),
-                        )
-                    }
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.14f)))
-            Spacer(Modifier.height(8.dp))
-
-            when (tab) {
-                StageTab.UP_NEXT -> StageUpNext(viewModel, onOpenQueue)
-                StageTab.LYRICS -> LyricsSection()
-            }
+            controls()
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -653,6 +692,51 @@ private fun StageNowPlaying(
     }
 }
 
+/** Television: the cover and the song on the left, everything the remote can reach on the right. */
+@Composable
+private fun TvNowPlaying(track: Track, controls: @Composable ColumnScope.() -> Unit) {
+    val names = rememberTrackNames(track)
+    Row(
+        modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(40.dp),
+    ) {
+        Column(
+            modifier = Modifier.width(TV_COVER_SIZE).fillMaxHeight(),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Artwork(
+                url = track.thumbnailUrl,
+                fallbackText = track.title,
+                shape = MaterialTheme.shapes.medium,
+                large = true,
+                contentDescription = stringResource(R.string.cd_artwork),
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f).shadow(30.dp, MaterialTheme.shapes.medium),
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = names.title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = names.artist,
+                style = MaterialTheme.typography.titleMedium,
+                color = HakaiTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 40.dp, horizontal = 8.dp),
+            content = controls,
+        )
+    }
+}
+
+private val TV_COVER_SIZE = 280.dp
+
 /** The seek line and the two times: the part of the screen that moves with the song. */
 @Composable
 private fun StageProgress(viewModel: PlaybackViewModel) {
@@ -670,7 +754,7 @@ private fun StageProgress(viewModel: PlaybackViewModel) {
 }
 
 @Composable
-private fun StageTransport(viewModel: PlaybackViewModel) {
+private fun StageTransport(viewModel: PlaybackViewModel, playFocus: FocusRequester? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     TransportControls(
         state = state,
@@ -679,6 +763,7 @@ private fun StageTransport(viewModel: PlaybackViewModel) {
         onTogglePlayPause = viewModel::togglePlayPause,
         onNext = viewModel::next,
         onRepeat = viewModel::cycleRepeatMode,
+        playFocus = playFocus,
     )
 }
 
@@ -729,6 +814,7 @@ private fun StageUpNext(viewModel: PlaybackViewModel, onOpenQueue: () -> Unit) {
 private enum class StageTab(val label: String) { UP_NEXT("Up next"), LYRICS("Lyrics") }
 
 private const val UP_NEXT_SHOWN = 15
+private const val TV_SEEK_MS = 10_000L
 
 /** A thin line filled in the playing song's colour; drag or tap anywhere on it to seek. */
 @Composable
@@ -743,6 +829,26 @@ private fun StageSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> U
             .height(28.dp)
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .semantics { this.contentDescription = contentDescription }
+            .then(
+                if (LocalIsTv.current) {
+                    Modifier
+                        .tvFocusRing(CircleShape)
+                        .onKeyEvent { event ->
+                            val step = when (event.key) {
+                                Key.DirectionLeft -> -TV_SEEK_MS
+                                Key.DirectionRight -> TV_SEEK_MS
+                                else -> return@onKeyEvent false
+                            }
+                            if (event.type == KeyEventType.KeyDown && durationMs > 0) {
+                                onSeek((positionMs + step).coerceIn(0, durationMs))
+                            }
+                            true
+                        }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            )
             .pointerInput(durationMs) {
                 detectTapGestures { offset -> if (durationMs > 0) onSeek((offset.x / width * durationMs).toLong().coerceIn(0, durationMs)) }
             }

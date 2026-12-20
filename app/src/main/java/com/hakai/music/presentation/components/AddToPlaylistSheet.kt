@@ -32,6 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.hakai.music.R
 import com.hakai.music.domain.model.Playlist
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalIsTv
+import com.hakai.music.presentation.theme.tvSheetHandle
+import androidx.compose.material3.rememberModalBottomSheetState
 
 /**
  * Picks a playlist to add to, or names a new one. Shared by Now playing and every song's ⋯ menu.
@@ -48,6 +51,8 @@ fun AddToPlaylistSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = LocalIsTv.current),
+        dragHandle = tvSheetHandle(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(

@@ -203,8 +203,10 @@ class MediaControllerPlaybackController @Inject constructor(
         flushListening()
         lastRecordedTrackId = null
         withController { player ->
-            player.stop()
+            // In this order: PlaybackSessionCallback takes a stop with songs still queued for one
+            // from outside the app, and closes playback itself.
             player.clearMediaItems()
+            player.stop()
         }
         // The saved queue is what `restoreQueueIfEmpty` replays on the next launch. Leaving it
         // behind would resurrect the session the user just closed.

@@ -48,6 +48,8 @@ import com.hakai.music.R
 import com.hakai.music.domain.model.RecommendationSection
 import com.hakai.music.domain.model.Track
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.LocalIsTv
+import com.hakai.music.presentation.theme.tvSheetHandle
 
 /**
  * Wraps a screen's track lists with the one action sheet they share.
@@ -127,10 +129,11 @@ fun TrackActionsHost(
 
     val selection = selected
     if (selection != null) {
-        val sheetState = rememberModalBottomSheetState()
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = LocalIsTv.current)
         ModalBottomSheet(
             onDismissRequest = viewModel::dismiss,
             sheetState = sheetState,
+            dragHandle = tvSheetHandle(),
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             TrackActionSheetContent(

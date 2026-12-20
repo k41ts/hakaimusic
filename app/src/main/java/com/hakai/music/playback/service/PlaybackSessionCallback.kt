@@ -11,7 +11,11 @@ import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.common.Player
+import androidx.media3.session.SessionResult
 import com.hakai.music.domain.repository.LibraryRepository
+import com.hakai.music.domain.repository.PlaybackController
+import dagger.Lazy
 import com.hakai.music.playback.toMediaItem
 import com.hakai.music.playback.trackUri
 import javax.inject.Inject
@@ -29,8 +33,26 @@ import com.hakai.music.di.ApplicationScope
 @Singleton
 class PlaybackSessionCallback @Inject constructor(
     private val libraryRepository: LibraryRepository,
+    // Lazy: the controller is itself a client of the session this callback serves.
+    private val playbackController: Lazy<PlaybackController>,
     @param:ApplicationScope private val scope: CoroutineScope,
 ) : MediaLibrarySession.Callback {
+
+    /**
+     * Stop from outside the app means "I am done": the Stop on Android TV's now-playing card, a
+     * remote's stop key, a car. The player's own stop only goes silent and keeps the song, so the
+     * card and the notification stayed up as if nothing had been pressed. This closes playback the
+     * way the app does. The app empties the queue before it stops, so its own stop passes through;
+     * the sender says nothing, because a media key arrives under the app's own package name.
+     */
+    override fun onPlayerCommandRequest(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        playerCommand: Int,
+    ): Int {
+        if (playerCommand == Player.COMMAND_STOP && session.player.mediaItemCount > 0) playbackController.get().closePlayback()
+        return SessionResult.RESULT_SUCCESS
+    }
 
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,

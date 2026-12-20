@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.graphics.Color
 import com.hakai.music.presentation.theme.PillShape
+import com.hakai.music.presentation.theme.tvLeaveWithArrows
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,7 +101,7 @@ fun SearchScreen(
             value = query,
             onValueChange = viewModel::onQueryChange,
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).tvLeaveWithArrows(),
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Search,

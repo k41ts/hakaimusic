@@ -29,6 +29,8 @@ import com.hakai.music.domain.repository.SyncStatus
 import com.hakai.music.presentation.components.Artwork
 import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.PillShape
+import com.hakai.music.presentation.theme.tvFocusRing
 
 /**
  * Account and cloud sync.
@@ -67,6 +69,7 @@ fun AccountSection(viewModel: AccountViewModel = hiltViewModel()) {
             Button(
                 onClick = { activity?.let(viewModel::signIn) },
                 enabled = viewModel.isAvailable && !signingIn && activity != null,
+                modifier = Modifier.tvFocusRing(PillShape),
             ) {
                 Text(if (signingIn) "Signing in…" else "Sign in with Google")
             }

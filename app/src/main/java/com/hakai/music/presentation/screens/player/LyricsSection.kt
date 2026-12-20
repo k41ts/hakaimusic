@@ -43,6 +43,7 @@ import com.hakai.music.domain.model.Lyrics
 import com.hakai.music.domain.model.LyricsLine
 import com.hakai.music.presentation.components.SectionHeader
 import com.hakai.music.presentation.theme.HakaiTheme
+import com.hakai.music.presentation.theme.tvSheetHandle
 import com.hakai.music.presentation.theme.rememberMotionScale
 
 /**
@@ -179,7 +180,7 @@ private fun LyricsSheet(
         if (motionScale == 0f) listState.scrollToItem(item) else listState.animateScrollToItem(item)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, dragHandle = tvSheetHandle()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
