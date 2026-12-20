@@ -83,7 +83,7 @@ class DownloadWorker @AssistedInject constructor(
             throw DownloadFailure(failure.error, Stage.STORAGE, "need=${stream.contentLength}")
         }
 
-        val partial = storage.partialFile(trackId)
+        val partial = storage.partialFile(trackId, stream.itag)
         val total = stream.contentLength
 
         // Fetched in bounded chunks rather than as one open-ended GET.
@@ -126,7 +126,15 @@ class DownloadWorker @AssistedInject constructor(
                     )
                 }
                 reResolved = true
-                stream = resolveStream(trackId)
+                // Forgotten first, or the resolver answers with the very URL that was refused.
+                streamResolver.invalidate(trackId)
+                val fresh = resolveStream(trackId)
+                if (fresh.itag != stream.itag || fresh.contentLength != stream.contentLength) {
+                    // Another encoding: what is on disk is not the start of it.
+                    discard(partial)
+                    throw DownloadFailure(AppError.NetworkUnavailable, Stage.EXPIRED, "stream changed format")
+                }
+                stream = fresh
                 PlaybackTrace.log(
                     PlaybackTrace.Stage.DOWNLOAD_HTTP,
                     trackId,
@@ -312,22 +320,20 @@ class DownloadWorker @AssistedInject constructor(
 
     private suspend fun finish(trackId: String, partial: File, mimeType: String, written: Long) {
         val track = trackDao.findById(trackId)
-        val target = storage.finalFile(
-            trackId = trackId,
-            title = track?.title ?: trackId,
-            extension = storage.extensionFor(mimeType),
-        )
-        if (!partial.renameTo(target)) {
-            partial.copyTo(target, overwrite = true)
-            partial.delete()
+        val previous = downloadDao.find(trackId)?.fileUri
+        val fileUri = try {
+            storage.publish(partial, trackId, track?.title ?: trackId, track?.artist, mimeType)
+        } catch (failure: IOException) {
+            throw DownloadFailure(AppError.DownloadUnavailable, Stage.SAVE, failure::class.simpleName)
         }
+        previous?.takeIf { it != fileUri }?.let(storage::delete)
         downloadDao.upsert(
             DownloadEntity(
                 trackId = trackId,
                 status = DownloadStatus.COMPLETED.name,
                 downloadedBytes = written,
                 totalBytes = written,
-                fileUri = target.toURI().toString(),
+                fileUri = fileUri,
                 mimeType = mimeType,
                 failureReason = null,
                 updatedAt = clock.nowMillis(),
@@ -336,7 +342,7 @@ class DownloadWorker @AssistedInject constructor(
         PlaybackTrace.log(
             PlaybackTrace.Stage.DOWNLOAD_STORED,
             trackId,
-            "bytes=$written file=${target.name}",
+            "bytes=$written uri=$fileUri",
         )
         HakaiLog.info(LogArea.DOWNLOAD) { "download completed" }
     }
@@ -393,6 +399,7 @@ class DownloadWorker @AssistedInject constructor(
         HTTP,
         EXPIRED,
         TRUNCATED,
+        SAVE,
         UNKNOWN,
         ;
 
@@ -412,6 +419,7 @@ class DownloadWorker @AssistedInject constructor(
             EXPIRED -> "Stream link expired"
             HTTP -> "Stream refused"
             TRUNCATED -> "Stream cut short"
+            SAVE -> "Couldn't save to the Music folder"
             UNKNOWN -> "Download failed"
         }
     }

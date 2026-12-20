@@ -45,6 +45,11 @@ class WebViewPlaybackEngine(
      * would play the next song twice.
      */
     private val handOff: (index: Int) -> Boolean = { false },
+    /**
+     * Told when the page cannot play the current item. Returning true means the caller is taking
+     * the item back, so the failure is not published and the wish to play survives.
+     */
+    private val onPageFailed: (positionMs: Long) -> Boolean = { false },
 ) : SimpleBasePlayer(looper) {
 
     private data class EngineState(
@@ -172,6 +177,14 @@ class WebViewPlaybackEngine(
     private fun offerHandOff(index: Int): Boolean {
         if (handedOff) return true
         if (!handOff(index)) return false
+        handedOff = true
+        return true
+    }
+
+    /** Only while playback is wanted: a page failing on a paused song has interrupted nothing. */
+    private fun offerBack(): Boolean {
+        if (handedOff) return true
+        if (!engineState.playWhenReady || !onPageFailed(engineState.positionMs)) return false
         handedOff = true
         return true
     }
@@ -374,6 +387,7 @@ class WebViewPlaybackEngine(
 
             is BridgeEvent.Failed -> {
                 HakaiLog.warn(LogArea.WEBVIEW, "engine reported failure at ${event.where}")
+                if (offerBack()) return
                 engineState = engineState.copy(
                     playbackState = Player.STATE_IDLE,
                     playWhenReady = false,
@@ -563,6 +577,7 @@ class WebViewPlaybackEngine(
     private fun reportLoadFailure(videoId: String, cause: Throwable) {
         PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, videoId, "webview load failed", cause)
         host.playingThroughPage = false
+        if (offerBack()) return
         engineState = engineState.copy(
             playbackState = Player.STATE_IDLE,
             playWhenReady = false,
@@ -598,6 +613,7 @@ class WebViewPlaybackEngine(
         stalledSinceMs = 0L
         PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, currentVideoId(), "webview page never started playing")
         host.playingThroughPage = false
+        if (offerBack()) return true
         engineState = engineState.copy(
             playbackState = Player.STATE_IDLE,
             playWhenReady = false,

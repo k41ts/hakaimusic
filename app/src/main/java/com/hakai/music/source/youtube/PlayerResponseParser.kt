@@ -103,6 +103,14 @@ object PlayerResponseParser {
     }
 
     /**
+     * AAC in an MP4 container when there is one: a saved file is opened by other music apps too,
+     * and Opus in WebM is something several of them, and Android's own media library, treat as video.
+     */
+    fun pickDownloadFormat(formats: List<StreamFormat>, preferHighQuality: Boolean): StreamFormat? =
+        pickAudioFormat(formats.filter { it.audioOnly && it.mimeType.startsWith("audio/mp4") }, preferHighQuality)
+            ?: pickAudioFormat(formats, preferHighQuality)
+
+    /**
      * How much louder than YouTube's own reference level this upload is, in dB, or null when the
      * response does not say.
      *

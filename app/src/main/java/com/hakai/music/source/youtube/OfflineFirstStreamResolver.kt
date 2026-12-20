@@ -4,6 +4,7 @@ import com.hakai.music.core.logging.PlaybackTrace
 import com.hakai.music.di.NetworkResolver
 import com.hakai.music.domain.model.DownloadStatus
 import com.hakai.music.domain.repository.DownloadRepository
+import com.hakai.music.download.storage.DownloadStorage
 import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
 import com.hakai.music.source.api.StreamResolver
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.firstOrNull
 class OfflineFirstStreamResolver @Inject constructor(
     private val downloads: Provider<DownloadRepository>,
     @param:NetworkResolver private val network: StreamResolver,
+    private val storage: DownloadStorage,
 ) : StreamResolver {
 
     override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
@@ -42,10 +44,14 @@ class OfflineFirstStreamResolver @Inject constructor(
         return network.resolve(trackId, purpose)
     }
 
+    override suspend fun invalidate(trackId: String) = network.invalidate(trackId)
+
     private suspend fun localStream(trackId: String): ResolvedStream? {
         val download = downloads.get().observeDownload(trackId).firstOrNull() ?: return null
         if (download.status != DownloadStatus.COMPLETED) return null
         val fileUri = download.fileUri ?: return null
+        // Saved songs sit in the phone's Music folder, where any file manager can delete them.
+        if (!storage.isReadable(fileUri)) return null
         return ResolvedStream(
             url = fileUri,
             mimeType = download.mimeType ?: "audio/mp4",

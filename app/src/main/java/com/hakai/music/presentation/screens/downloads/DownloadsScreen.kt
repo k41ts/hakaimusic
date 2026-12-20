@@ -192,7 +192,8 @@ private fun Download.statusLabel(): String = when (status) {
     DownloadStatus.QUEUED -> "Queued"
     DownloadStatus.RUNNING -> progress?.let { "${(it * 100).toInt()}%" } ?: "Downloading"
     DownloadStatus.PAUSED -> "Paused"
-    DownloadStatus.COMPLETED -> "Saved"
+    DownloadStatus.COMPLETED ->
+        if (fileUri?.let { it.startsWith("content:") || it.contains("/Music/") } == true) "Saved in Music/HakaiMusic" else "Saved"
     DownloadStatus.CANCELLED -> "Cancelled"
     DownloadStatus.FAILED -> failureReason ?: "Failed"
 }

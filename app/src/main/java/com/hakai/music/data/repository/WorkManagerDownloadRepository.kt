@@ -21,7 +21,6 @@ import com.hakai.music.domain.repository.DownloadRepository
 import com.hakai.music.download.storage.DownloadStorage
 import com.hakai.music.download.worker.DownloadWorker
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -85,17 +84,15 @@ class WorkManagerDownloadRepository @Inject constructor(
     override suspend fun cancel(trackId: String): Unit = withContext(ioDispatcher) {
         setStatus(trackId, DownloadStatus.CANCELLED)
         workManager.cancelUniqueWork(DownloadWorker.workName(trackId))
-        storage.partialFile(trackId).delete()
+        storage.deletePartials(trackId)
     }
 
     override suspend fun retry(trackId: String) = resume(trackId)
 
     override suspend fun delete(trackId: String) = withContext(ioDispatcher) {
         workManager.cancelUniqueWork(DownloadWorker.workName(trackId))
-        downloadDao.find(trackId)?.fileUri?.let { uri ->
-            runCatching { File(java.net.URI(uri)).delete() }
-        }
-        storage.partialFile(trackId).delete()
+        downloadDao.find(trackId)?.fileUri?.let(storage::delete)
+        storage.deletePartials(trackId)
         downloadDao.delete(trackId)
     }
 
@@ -104,7 +101,21 @@ class WorkManagerDownloadRepository @Inject constructor(
             listOf(DownloadStatus.QUEUED.name, DownloadStatus.RUNNING.name),
         )
         interrupted.forEach { startWork(it.trackId, replace = false) }
-        storage.cleanupPartials(keepTrackIds = interrupted.map { it.trackId }.toSet())
+        val paused = downloadDao.findByStatus(listOf(DownloadStatus.PAUSED.name))
+        storage.cleanupPartials(keepTrackIds = (interrupted + paused).map { it.trackId }.toSet())
+        // A song deleted in a file manager must not go on claiming to be saved.
+        downloadDao.findByStatus(listOf(DownloadStatus.COMPLETED.name))
+            .filter { row -> row.fileUri?.let(storage::isReadable) != true }
+            .forEach { row ->
+                downloadDao.upsert(
+                    row.copy(
+                        status = DownloadStatus.FAILED.name,
+                        downloadedBytes = 0L,
+                        failureReason = "File was removed from this phone",
+                        updatedAt = clock.nowMillis(),
+                    ),
+                )
+            }
     }
 
     private suspend fun setStatus(trackId: String, status: DownloadStatus) {

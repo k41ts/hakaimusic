@@ -9,6 +9,9 @@ import com.hakai.music.domain.repository.DownloadRepository
 import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
 import com.hakai.music.source.api.StreamResolver
+import androidx.test.core.app.ApplicationProvider
+import com.hakai.music.download.storage.DownloadStorage
+import java.io.File
 import java.io.IOException
 import javax.inject.Provider
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +40,12 @@ class StreamResolverChainTest {
             failure?.let { throw it }
             return requireNotNull(result)
         }
+
+        override suspend fun invalidate(trackId: String) {
+            invalidated += trackId
+        }
+
+        val invalidated = mutableListOf<String>()
     }
 
     private fun stream(url: String) = ResolvedStream(
@@ -128,19 +137,59 @@ class StreamResolverChainTest {
     )
 
     private fun offlineFirst(download: Download?, network: StreamResolver) =
-        OfflineFirstStreamResolver(Provider { FakeDownloads(download) }, network)
+        OfflineFirstStreamResolver(
+            Provider { FakeDownloads(download) },
+            network,
+            DownloadStorage(ApplicationProvider.getApplicationContext()),
+        )
 
     @Test
     fun `a completed download plays from disk without touching the network`() = runTest {
         val network = FakeResolver(stream("https://network"))
 
-        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, "file:/music/a.m4a"), network)
+        val saved = savedFile(byteArrayOf(1))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, saved), network)
             .resolve(ID, ResolvePurpose.PLAYBACK)
 
-        assertEquals("file:/music/a.m4a", resolved.url)
+        assertEquals(saved, resolved.url)
         assertEquals(0, network.calls)
         // A local file must never be evicted mid-playback for being stale.
         assertFalse(resolved.isExpired(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `a saved song deleted in a file manager streams instead of failing`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, "file:/music/gone.m4a"), network)
+            .resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://network", resolved.url)
+    }
+
+    @Test
+    fun `a saved song that lost its contents streams instead of failing`() = runTest {
+        val network = FakeResolver(stream("https://network"))
+
+        val resolved = offlineFirst(download(DownloadStatus.COMPLETED, savedFile(byteArrayOf())), network)
+            .resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://network", resolved.url)
+    }
+
+    private fun savedFile(contents: ByteArray): String =
+        File.createTempFile("saved", ".m4a").apply { deleteOnExit(); writeBytes(contents) }.toURI().toString()
+
+    @Test
+    fun `a refused url is forgotten by every resolver in the chain`() = runTest {
+        val direct = FakeResolver(stream("https://direct"))
+        val page = FakeResolver(stream("https://page"))
+
+        offlineFirst(null, FallbackStreamResolver(direct, page)).invalidate(ID)
+
+        assertEquals(listOf(ID), direct.invalidated)
+        assertEquals(listOf(ID), page.invalidated)
     }
 
     @Test

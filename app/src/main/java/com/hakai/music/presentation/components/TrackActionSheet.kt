@@ -142,7 +142,7 @@ fun TrackActionsHost(
                 onAddToQueue = viewModel::addToQueue,
                 onAddToPlaylist = viewModel::pickPlaylist,
                 onToggleFavorite = viewModel::toggleFavorite,
-                onDownload = viewModel::download,
+                onDownload = rememberDownloadAction(viewModel::download),
                 onNotInterested = viewModel::notInterested,
             )
         }

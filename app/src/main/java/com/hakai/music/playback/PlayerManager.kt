@@ -11,7 +11,9 @@ import com.hakai.music.core.logging.LogArea
 import com.hakai.music.domain.model.PlaybackEngineId
 import com.hakai.music.playback.bridge.YouTubeWebViewHost
 import com.hakai.music.playback.engines.WebViewPlaybackEngine
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Decides which engine plays the current item.
@@ -33,12 +35,26 @@ class PlayerManager(
     private var webViewEngine: WebViewPlaybackEngine? = null
     private val handler = Handler(looper)
 
+    /** Songs whose source was started over on ExoPlayer, and songs the page handed back to it. */
+    private val restarts = RecoveryBudget()
+    private val handBacks = RecoveryBudget()
+
     var activeEngine: PlaybackEngineId = PlaybackEngineId.EXOPLAYER
         private set
 
     private val exoListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            if (error.isSourceFailure()) fallBackToWebView(error)
+            if (!error.isSourceFailure()) return
+            // Failed partway through: this engine was playing the song a moment ago, so starting
+            // its source over at the same place beats the much heavier page.
+            if (exoPlayer.currentPosition > 0L &&
+                restarts.allow(exoPlayer.currentMediaItem?.mediaId, exoPlayer.currentPosition)
+            ) {
+                HakaiLog.warn(LogArea.PLAYER, "restarting the source after ${error.errorCodeName}")
+                exoPlayer.prepare()
+                return
+            }
+            fallBackToWebView(error)
         }
 
         override fun onMediaItemTransition(
@@ -102,11 +118,35 @@ class PlayerManager(
     }
 
     /**
+     * The page gave up on a song. ExoPlayer gets it back at the same place: what refused it
+     * earlier is often over by now, and if not, it falls back to a page that starts afresh. Some
+     * page sessions are served only about the first minute of a song and then nothing more, while
+     * others play on (emulator, 2026-12-20), so this has to work more than once in a song.
+     */
+    private fun recoverFromWebView(positionMs: Long): Boolean {
+        val engine = webViewEngine ?: return false
+        if (activeEngine != PlaybackEngineId.WEBVIEW) return false
+        val item = engine.currentMediaItem?.mediaId
+        if (!handBacks.allow(item, positionMs)) return false
+        HakaiLog.warn(LogArea.PLAYER, "page failed, handing the song back to ExoPlayer")
+        scope.launch {
+            // The page goes first, so that if it is needed again it is a new one.
+            webViewHost.discardSession()
+            handler.post {
+                // The listener may have moved on to another song in the meantime.
+                val same = engine.currentMediaItem?.mediaId == item
+                returnToExoPlayer(positionMs = if (same) positionMs else 0L)
+            }
+        }
+        return true
+    }
+
+    /**
      * Before this was reachable only from ExoPlayer's own transitions — which never come while
      * ExoPlayer is stopped — so one fallback kept every later song on the slow watch page for the
      * rest of the session. The engine now hands each new item back through [handOffFromWebView].
      */
-    private fun returnToExoPlayer(index: Int? = null) {
+    private fun returnToExoPlayer(index: Int? = null, positionMs: Long = 0L) {
         if (activeEngine != PlaybackEngineId.WEBVIEW) return
         val engine = webViewEngine ?: return
         // Flipped first: setting ExoPlayer's items fires its own transition, which must not find
@@ -123,7 +163,7 @@ class PlayerManager(
             onPlayerSwapped(exoPlayer)
             return
         }
-        exoPlayer.setMediaItems(items, target, 0L)
+        exoPlayer.setMediaItems(items, target, positionMs)
         exoPlayer.playWhenReady = playWhenReady
         exoPlayer.repeatMode = repeatMode
         exoPlayer.shuffleModeEnabled = shuffleEnabled
@@ -133,8 +173,33 @@ class PlayerManager(
     }
 
     private fun requireWebViewEngine(): WebViewPlaybackEngine =
-        webViewEngine ?: WebViewPlaybackEngine(webViewHost, scope, looper, ::handOffFromWebView)
+        webViewEngine ?: WebViewPlaybackEngine(webViewHost, scope, looper, ::handOffFromWebView, ::recoverFromWebView)
             .also { webViewEngine = it }
+}
+
+/**
+ * Lets a song recover as often as it needs to, as long as it got somewhere in between.
+ *
+ * A failure at the spot of the last one is a song that cannot be played, and retrying it there
+ * forever would be a loop; a failure further on is simply the next hiccup. More tries at one spot
+ * hardly help: of 17 new page sessions started there, 1 played on (emulator, 2026-12-20).
+ */
+internal class RecoveryBudget {
+    private var item: String? = null
+    private var positionMs = 0L
+
+    fun allow(item: String?, positionMs: Long): Boolean {
+        if (item == null) return false
+        // Absolute, so seeking back and failing there counts as somewhere new as well.
+        if (item == this.item && abs(positionMs - this.positionMs) < PROGRESS_MS) return false
+        this.item = item
+        this.positionMs = positionMs
+        return true
+    }
+
+    private companion object {
+        const val PROGRESS_MS = 10_000L
+    }
 }
 
 /**

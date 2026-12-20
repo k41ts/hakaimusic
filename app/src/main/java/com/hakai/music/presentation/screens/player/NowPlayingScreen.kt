@@ -1,5 +1,6 @@
 package com.hakai.music.presentation.screens.player
 
+import com.hakai.music.presentation.components.rememberDownloadAction
 import com.hakai.music.presentation.components.CoverWash
 import androidx.compose.runtime.key
 import androidx.compose.foundation.background
@@ -234,7 +235,7 @@ fun NowPlayingScreen(
         SecondaryActions(
             download = download,
             onAddToPlaylist = { playlistSheetOpen = true },
-            onDownload = viewModel::downloadCurrentTrack,
+            onDownload = rememberDownloadAction(viewModel::downloadCurrentTrack),
             onRetryDownload = viewModel::retryCurrentTrackDownload,
             onDiscardDownload = viewModel::discardCurrentTrackDownload,
             onOpenQueue = onOpenQueue,
@@ -593,7 +594,7 @@ private fun StageNowPlaying(
             SecondaryActions(
                 download = download,
                 onAddToPlaylist = { playlistSheetOpen = true },
-                onDownload = viewModel::downloadCurrentTrack,
+                onDownload = rememberDownloadAction(viewModel::downloadCurrentTrack),
                 onRetryDownload = viewModel::retryCurrentTrackDownload,
                 onDiscardDownload = viewModel::discardCurrentTrackDownload,
                 onOpenQueue = onOpenQueue,

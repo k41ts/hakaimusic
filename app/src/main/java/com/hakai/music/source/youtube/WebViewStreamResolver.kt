@@ -60,6 +60,10 @@ class WebViewStreamResolver @Inject constructor(
     override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream =
         resolveLock.withLock { resolveExclusively(trackId, purpose) }
 
+    override suspend fun invalidate(trackId: String) {
+        lock.withLock { cache.remove(trackId) }
+    }
+
     private suspend fun resolveExclusively(trackId: String, purpose: ResolvePurpose): ResolvedStream {
         require(trackId.length == VIDEO_ID_LENGTH) { "not a YouTube video id" }
         PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_REQUEST, trackId, "purpose=$purpose")

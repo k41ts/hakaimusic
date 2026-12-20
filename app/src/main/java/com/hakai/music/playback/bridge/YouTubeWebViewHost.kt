@@ -3,6 +3,7 @@ package com.hakai.music.playback.bridge
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -149,6 +150,17 @@ class YouTubeWebViewHost @Inject constructor(
             view.destroy()
         }
         webView = null
+    }
+
+    /**
+     * Drops the page and the visitor cookies behind it, so the next page is a new visitor. A
+     * session YouTube has cut off stays cut off however often it is reloaded. Nothing else in the
+     * app keeps cookies in the WebView: signing in goes through Credential Manager.
+     */
+    suspend fun discardSession() {
+        playingThroughPage = false
+        release()
+        withContext(mainDispatcher) { CookieManager.getInstance().removeAllCookies(null) }
     }
 
     /**

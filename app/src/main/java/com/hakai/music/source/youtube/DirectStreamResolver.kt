@@ -54,19 +54,26 @@ class DirectStreamResolver @Inject constructor(
     private val restingUntil = ConcurrentHashMap<InnerTubeClient.StreamingClient, Long>()
 
     private val lock = Mutex()
-    private val cache = LinkedHashMap<String, ResolvedStream>()
+
+    /** Per purpose, because a download picks its own format and must not change the one playing. */
+    private val cache = LinkedHashMap<Pair<String, ResolvePurpose>, ResolvedStream>()
+
+    override suspend fun invalidate(trackId: String) {
+        lock.withLock { cache.keys.removeAll { it.first == trackId } }
+    }
 
     override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
         require(trackId.length == VIDEO_ID_LENGTH) { "not a YouTube video id" }
         PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_REQUEST, trackId, "purpose=$purpose direct=true")
 
+        val cacheKey = trackId to purpose
         lock.withLock {
-            cache[trackId]?.let { cached ->
+            cache[cacheKey]?.let { cached ->
                 if (!cached.isExpired(clock.nowMillis() + EXPIRY_GUARD_MS)) {
                     PlaybackTrace.log(PlaybackTrace.Stage.RESOLVE_CACHE_HIT, trackId, "itag=${cached.itag}")
                     return cached
                 }
-                cache.remove(trackId)
+                cache.remove(cacheKey)
             }
         }
 
@@ -99,7 +106,7 @@ class DirectStreamResolver @Inject constructor(
 
         lock.withLock {
             if (cache.size >= CACHE_ENTRIES) cache.remove(cache.keys.first())
-            cache[trackId] = resolved
+            cache[cacheKey] = resolved
         }
         HakaiLog.debug(LogArea.RESOLVE) { "resolved itag=${resolved.itag} directly" }
         return resolved
@@ -131,8 +138,9 @@ class DirectStreamResolver @Inject constructor(
         var answered = false
         val now = clock.nowMillis()
         val (resting, ready) = InnerTubeClient.StreamingClient.entries.partition { (restingUntil[it] ?: 0L) > now }
-        // Once per walk: a URL cut short is first blamed on the visitor id, which a fresh scrape fixes.
-        var refreshedConfig = false
+        // A URL cut short is first blamed on the visitor id. About one fresh id in eight is bad from
+        // birth and stays bad (2 of 15 measured 2026-12-20), so a single retry is not quite enough.
+        var freshIdsLeft = FRESH_VISITOR_IDS
         val order = ArrayDeque(ready + resting)
         while (order.isNotEmpty()) {
             val client = order.removeFirst()
@@ -182,14 +190,19 @@ class DirectStreamResolver @Inject constructor(
                 "client=$client withUrl=${available.size} " +
                     "audioOnly=${available.count { it.audioOnly }} itags=${available.map { it.itag }}",
             )
-            val picked = PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
+            val picked = if (purpose == ResolvePurpose.DOWNLOAD) {
+                PlayerResponseParser.pickDownloadFormat(available, preferHighQuality)
+            } else {
+                PlayerResponseParser.pickAudioFormat(available, preferHighQuality)
+            }
             if (picked != null) {
                 // A URL can be handed out and still refused when it is opened, or served only for
                 // its opening megabyte. Its last byte, asked for here, finds both out before the
                 // player does, while another identity can still be tried.
                 if (!opens(picked.url, client, picked.contentLength)) {
-                    if (!refreshedConfig) {
-                        refreshedConfig = true
+                    // Only VISIONOS: the others are cut short whatever the id.
+                    if (client == InnerTubeClient.StreamingClient.VISIONOS && freshIdsLeft > 0) {
+                        freshIdsLeft--
                         innerTubeClient.resetClientConfig()
                         order.addFirst(client)
                         PlaybackTrace.warn(PlaybackTrace.Stage.RESOLVE_FAILED, trackId, "client=$client url cut short, fresh visitor id")
@@ -252,6 +265,7 @@ class DirectStreamResolver @Inject constructor(
         const val VIDEO_ID_LENGTH = 11
         const val EXPIRY_GUARD_MS = 60_000L
         const val CACHE_ENTRIES = 32
+        const val FRESH_VISITOR_IDS = 2
         const val REST_MS = 20L * 60 * 1000
         const val PROBE_TIMEOUT_S = 6L
         val REFUSED = setOf(401, 403, 410, 429)

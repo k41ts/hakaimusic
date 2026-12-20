@@ -99,4 +99,4 @@ X-Response-Itag, X-Head-Seqnum, X-Segment-Lmt, X-Sequence-Num, X-Head-Time-Milli
 | Conversion as a separate task | Adopted — the download record and any post-processing step are separate rows so either can retry independently. |
 | Segment cache keyed by `(itag, lmt, index)` | Adopted as the key design if segmented download is ever needed; **not** implemented in 1.0. |
 | SABR/UMP | Out of scope for 1.0. |
-| Storage | SAF tree URI or MediaStore, never legacy external storage. |
+| Storage | Finished songs go to `Music/HakaiMusic` through MediaStore, as AAC in `.m4a` so other players open them. Android 9 and older write the folder directly when allowed, else keep the file in the app folder. Partials stay private. |

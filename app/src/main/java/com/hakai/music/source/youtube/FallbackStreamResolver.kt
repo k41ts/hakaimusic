@@ -62,6 +62,11 @@ class FallbackStreamResolver @Inject constructor(
             }
         }
 
+    override suspend fun invalidate(trackId: String) {
+        direct.invalidate(trackId)
+        page.invalidate(trackId)
+    }
+
     private companion object {
         const val RETRY_DELAY_MS = 1_200L
     }
