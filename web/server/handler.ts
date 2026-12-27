@@ -7,7 +7,8 @@ import { explorePage, moodPage } from './explore.ts'
 import { innertube, suggestions, UpstreamError } from './innertube.ts'
 import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks, searchArtists, videoLyrics } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
-import type { RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
+import { mergeTracks, songsQuery } from './search.ts'
+import type { ChannelSummary, RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
 const FILTER_PARAMS: Record<SearchFilter, string | null> = {
   all: null,
@@ -39,9 +40,29 @@ function required(url: URL, name: string, pattern?: RegExp): string {
   return value
 }
 
+/** A page of YouTube Music's songs, the plain search's results, or both. */
+function mergedPage(filter: SearchFilter, q: string, songs: Record<string, unknown> | null, web: Record<string, unknown> | null, artists: ChannelSummary[]): SearchPage {
+  const webResults = web ? parseResults(web) : []
+  const videos = webResults.flatMap((r) => (r.kind === 'track' ? [r.track] : []))
+  const found = songs ? parseMusicTracks(songs) : []
+  // The Songs filter keeps YouTube Music's own order.
+  const tracks = filter === 'all' ? mergeTracks(q, found, videos) : found
+  const musicToken = (songs && findContinuation(songs)) || ''
+  const webToken = (web && findContinuation(web)) || ''
+  return {
+    results: [
+      ...artists.map((channel) => ({ kind: 'channel' as const, channel })),
+      ...tracks.map((track) => ({ kind: 'track' as const, track })),
+      ...webResults.filter((r) => r.kind !== 'track'),
+    ],
+    continuation: !musicToken && !webToken ? null : filter === 'all' ? `m:${musicToken}|${webToken}` : `m:${musicToken}`,
+  }
+}
+
 async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
   const op = url.searchParams.get('op')
-  const continuation = param(url, 'continuation', MAX_TOKEN)
+  // Room for two: an "All" search carries one token for each of its two searches.
+  const continuation = param(url, 'continuation', MAX_TOKEN * 2)
 
   switch (op) {
     case 'search': {
@@ -49,30 +70,40 @@ async function route(url: URL): Promise<{ body: unknown; maxAge: number }> {
       const filter = (url.searchParams.get('filter') ?? 'all') as SearchFilter
       if (!(filter in FILTER_PARAMS)) throw new BadRequest('bad filter')
       // Songs come from YouTube Music: real artists, album art, no trailers or compilations.
-      // Its continuation tokens carry an `m:` prefix so the next page goes back to it.
+      // "All" adds the plain search's videos, for uploads YouTube Music does not have.
+      // These continuation tokens carry an `m:` prefix so the next page goes back to both.
       if (filter === 'songs' || filter === 'all') {
         if (continuation?.startsWith('m:')) {
-          const raw = await music('search', { continuation: continuation.slice(2) })
-          const token = findContinuation(raw)
-          const page: SearchPage = { results: parseMusicTracks(raw).map((track) => ({ kind: 'track', track })), continuation: token ? `m:${token}` : null }
-          return { body: page, maxAge: 600 }
+          const [musicToken, webToken] = continuation.slice(2).split('|')
+          const [songs, web] = await Promise.allSettled([
+            musicToken ? music('search', { continuation: musicToken }) : Promise.resolve(null),
+            webToken ? innertube('search', { continuation: webToken }) : Promise.resolve(null),
+          ])
+          const songsRaw = songs.status === 'fulfilled' ? songs.value : null
+          const webRaw = web.status === 'fulfilled' ? web.value : null
+          // With nothing to show, fail: an empty page would end the list for good.
+          if (!songsRaw && !webRaw) {
+            if (web.status === 'rejected') throw web.reason
+            if (songs.status === 'rejected') throw songs.reason
+          }
+          return { body: mergedPage(filter, q, songsRaw, webRaw, []), maxAge: 600 }
         }
         if (!continuation) {
+          let webError: unknown
           const [songs, web, artists] = await Promise.all([
-            music('search', { query: q, params: MUSIC_SONGS_PARAMS }).catch(() => null),
-            filter === 'all' ? innertube('search', { query: q }) : Promise.resolve(null),
+            music('search', { query: songsQuery(q), params: MUSIC_SONGS_PARAMS }).catch(() => null),
+            filter === 'all'
+              ? innertube('search', { query: q }).catch((error: unknown) => {
+                  webError = error
+                  return null
+                })
+              : Promise.resolve(null),
             filter === 'all' ? searchArtists(q).catch(() => []) : Promise.resolve([]),
           ])
-          const tracks = songs ? parseMusicTracks(songs) : []
-          if (tracks.length) {
-            const others = [
-              ...artists.map((channel) => ({ kind: 'channel' as const, channel })),
-              ...(web ? parseResults(web).filter((r) => r.kind !== 'track') : []),
-            ]
-            const token = songs ? findContinuation(songs) : null
-            const page: SearchPage = { results: [...tracks.map((track) => ({ kind: 'track' as const, track })), ...others], continuation: token ? `m:${token}` : null }
-            return { body: page, maxAge: 600 }
-          }
+          const found = songs !== null && parseMusicTracks(songs).length > 0
+          // The web search's failure only matters when YouTube Music has no songs either.
+          if (webError && !found) throw webError
+          if (found || filter === 'all') return { body: mergedPage(filter, q, songs, web, artists), maxAge: 600 }
           // YouTube Music found nothing or refused: the plain search below still answers.
         }
       }

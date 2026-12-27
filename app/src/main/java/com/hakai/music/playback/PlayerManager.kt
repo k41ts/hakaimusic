@@ -30,6 +30,7 @@ class PlayerManager(
     private val scope: CoroutineScope,
     private val looper: Looper,
     private val onPlayerSwapped: (Player) -> Unit,
+    private val onSongRefused: (trackId: String) -> Unit = {},
 ) {
 
     private var webViewEngine: WebViewPlaybackEngine? = null
@@ -44,9 +45,11 @@ class PlayerManager(
 
     private val exoListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            if (!error.isSourceFailure()) return
+            // NetworkRecovery's: it waits for the connection and carries on from there.
+            if (error.errorCode in NetworkRecovery.NETWORK_ERRORS) return
             // Failed partway through: this engine was playing the song a moment ago, so starting
-            // its source over at the same place beats the much heavier page.
+            // over at the same place beats the much heavier page. This goes for the phone's audio
+            // output too, which can fail when headphones or a speaker come and go.
             if (exoPlayer.currentPosition > 0L &&
                 restarts.allow(exoPlayer.currentMediaItem?.mediaId, exoPlayer.currentPosition)
             ) {
@@ -54,7 +57,7 @@ class PlayerManager(
                 exoPlayer.prepare()
                 return
             }
-            fallBackToWebView(error)
+            if (error.isSourceFailure()) fallBackToWebView(error)
         }
 
         override fun onMediaItemTransition(
@@ -122,12 +125,16 @@ class PlayerManager(
      * earlier is often over by now, and if not, it falls back to a page that starts afresh. Some
      * page sessions are served only about the first minute of a song and then nothing more, while
      * others play on (emulator, 2026-12-20), so this has to work more than once in a song.
+     *
+     * [onSongRefused] comes first, so that ExoPlayer is given another upload of the song if there is
+     * one: both ways of playing this one have failed by now.
      */
     private fun recoverFromWebView(positionMs: Long): Boolean {
         val engine = webViewEngine ?: return false
         if (activeEngine != PlaybackEngineId.WEBVIEW) return false
         val item = engine.currentMediaItem?.mediaId
         if (!handBacks.allow(item, positionMs)) return false
+        item?.let(onSongRefused)
         HakaiLog.warn(LogArea.PLAYER, "page failed, handing the song back to ExoPlayer")
         scope.launch {
             // The page goes first, so that if it is needed again it is a new one.

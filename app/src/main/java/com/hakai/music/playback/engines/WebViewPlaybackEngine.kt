@@ -528,7 +528,9 @@ class WebViewPlaybackEngine(
             engineState = engineState.copy(playerError = null)
             invalidateState()
         }
-        scope.launch {
+        // On the player's own thread: a page that fails to load is reported to the player from here,
+        // and the player throws, taking the app with it, when touched from any other.
+        scope.launch(playbackDispatcher) {
             try {
                 startAndLoad(videoId, startPositionMs)
             } catch (cancellation: CancellationException) {

@@ -38,6 +38,12 @@ object TrackLoudness {
         measured[trackId] = loudnessDb
     }
 
+    /** For a song played from another upload: the level is that upload's, not its own. */
+    @Synchronized
+    fun copy(from: String, to: String) {
+        measured[from]?.let { measured[to] = it }
+    }
+
     /** [MAX_GAIN] when nothing has been measured for this track, so an unknown track plays as-is. */
     @Synchronized
     fun gainFor(trackId: String?): Float = gain(trackId?.let { measured[it] })

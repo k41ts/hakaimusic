@@ -114,15 +114,15 @@ class NetworkRecovery(
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private companion object {
-        val NETWORK_ERRORS = setOf(
+    companion object {
+        internal val NETWORK_ERRORS = setOf(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
         )
-        const val BASE_DELAY_MS = 2_000L
-        const val MAX_DELAY_MS = 20_000L
-        const val SETTLE_MS = 1_000L
-        const val MAX_ATTEMPTS = 12
-        const val MAX_WAIT_MS = 10L * 60 * 1000
+        private const val BASE_DELAY_MS = 2_000L
+        private const val MAX_DELAY_MS = 20_000L
+        private const val SETTLE_MS = 1_000L
+        private const val MAX_ATTEMPTS = 12
+        private const val MAX_WAIT_MS = 10L * 60 * 1000
     }
 }

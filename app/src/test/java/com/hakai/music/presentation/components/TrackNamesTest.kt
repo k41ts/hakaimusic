@@ -1,5 +1,7 @@
 package com.hakai.music.presentation.components
 
+import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.model.TrackSource
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,5 +28,29 @@ class TrackNamesTest {
     @Test
     fun `no parsed artist falls back to the uploader`() {
         assertEquals(TrackNames("Untitled", "Uploader"), displayNames("Untitled", null, "Uploader"))
+    }
+
+    @Test
+    fun `a version keeps the upload's own title`() {
+        fun names(title: String, uploader: String, art: String? = null) = stageNames(
+            Track(
+                id = title,
+                title = title,
+                artist = uploader,
+                channelId = null,
+                thumbnailUrl = art,
+                durationMs = null,
+                source = TrackSource.YOUTUBE,
+                addedAt = null,
+            ),
+        )
+
+        val upload = "right now - one direction | speed up [ tiktok version ]"
+        assertEquals(TrackNames(upload, "demondrknes"), names(upload, "demondrknes"))
+        assertEquals(
+            TrackNames("Right Now (Na Na Na) (Sped Up)", "Akon"),
+            names("Right Now (Na Na Na) (Sped Up)", "Akon", "https://lh3.googleusercontent.com/x"),
+        )
+        assertEquals(TrackNames("Teh Hijau", "TULUS"), names("TULUS - Teh Hijau (Official Music Video)", "Tulus"))
     }
 }

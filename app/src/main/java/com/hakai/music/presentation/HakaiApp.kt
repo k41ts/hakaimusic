@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -304,7 +305,7 @@ fun HakaiApp(
                         MoodScreen(
                             params = route.params,
                             title = route.title,
-                            onBack = navController::popBackStack,
+                            onBack = navController::popUnlessLast,
                             onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
                         )
                     }
@@ -315,7 +316,7 @@ fun HakaiApp(
                             query = route.query,
                             filter = SearchFilter.entries.firstOrNull { it.name == route.filter }
                                 ?: SearchFilter.ALL,
-                            onBack = navController::popBackStack,
+                            onBack = navController::popUnlessLast,
                             onPlayTrack = playbackViewModel::playWithRecommendations,
                             onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
                             onChannelClick = { id -> navController.navigate(ChannelRoute(id)) },
@@ -333,7 +334,7 @@ fun HakaiApp(
 
                     screen<WrappedRoute> {
                         WrappedScreen(
-                            onClose = navController::popBackStack,
+                            onClose = navController::popUnlessLast,
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         )
                     }
@@ -361,13 +362,13 @@ fun HakaiApp(
                         popExitTransition = { slideOutVertically(tween(playerTransitionMs)) { it } },
                     ) {
                         NowPlayingScreen(
-                            onBack = navController::popBackStack,
+                            onBack = navController::popUnlessLast,
                             onOpenQueue = { navController.navigate(QueueRoute) },
                         )
                     }
 
                     screen<QueueRoute> {
-                        QueueScreen(onBack = navController::popBackStack)
+                        QueueScreen(onBack = navController::popUnlessLast)
                     }
 
                     screen<PlaylistRoute> { entry ->
@@ -375,7 +376,7 @@ fun HakaiApp(
                         PlaylistScreen(
                             playlistId = route.playlistId,
                             isLocal = route.isLocal,
-                            onBack = navController::popBackStack,
+                            onBack = navController::popUnlessLast,
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                         )
                     }
@@ -384,7 +385,7 @@ fun HakaiApp(
                         val route = entry.toRoute<ChannelRoute>()
                         ChannelScreen(
                             channelId = route.channelId,
-                            onBack = navController::popBackStack,
+                            onBack = navController::popUnlessLast,
                             onPlay = { tracks, index -> playbackViewModel.play(tracks, index) },
                             onPlaylistClick = { id -> navController.navigate(PlaylistRoute(id, isLocal = false)) },
                             onArtistClick = { id -> navController.navigate(ChannelRoute(id)) },
@@ -566,4 +567,12 @@ private inline fun <reified T : Any> NavGraphBuilder.screen(
             scope.content(entry)
         }
     }
+}
+
+/**
+ * Back from the arrow on a screen. The last screen stays: quick taps on the arrow can arrive after
+ * it has already gone back, and closing Home as well left nothing but black behind the tabs.
+ */
+private fun NavController.popUnlessLast() {
+    if (previousBackStackEntry != null) popBackStack()
 }

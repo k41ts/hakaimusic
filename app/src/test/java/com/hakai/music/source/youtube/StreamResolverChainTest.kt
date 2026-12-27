@@ -5,6 +5,14 @@ import com.hakai.music.core.error.AppException
 import com.hakai.music.domain.model.Download
 import com.hakai.music.domain.model.DownloadStatus
 import com.hakai.music.domain.model.Track
+import com.hakai.music.source.api.MediaSource
+import com.hakai.music.domain.model.TrackSource
+import com.hakai.music.domain.model.SearchResult
+import com.hakai.music.domain.model.SearchPage
+import com.hakai.music.domain.model.SearchFilter
+import com.hakai.music.domain.model.Playlist
+import com.hakai.music.domain.model.Channel
+import com.hakai.music.core.util.Clock
 import com.hakai.music.domain.repository.DownloadRepository
 import com.hakai.music.source.api.ResolvePurpose
 import com.hakai.music.source.api.ResolvedStream
@@ -65,7 +73,7 @@ class StreamResolverChainTest {
         val direct = FakeResolver(stream("https://direct"))
         val page = FakeResolver(stream("https://page"))
 
-        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+        val resolved = FallbackStreamResolver(direct, page, uploads(), backgroundScope).resolve(ID, ResolvePurpose.PLAYBACK)
 
         assertEquals("https://direct", resolved.url)
         assertEquals(0, page.calls)
@@ -76,7 +84,7 @@ class StreamResolverChainTest {
         val direct = FakeResolver(failure = AppException(AppError.PlaybackUnavailable))
         val page = FakeResolver(stream("https://page"))
 
-        val resolved = FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+        val resolved = FallbackStreamResolver(direct, page, uploads(), backgroundScope).resolve(ID, ResolvePurpose.PLAYBACK)
 
         assertEquals("https://page", resolved.url)
         assertEquals(1, page.calls)
@@ -88,7 +96,7 @@ class StreamResolverChainTest {
         val page = FakeResolver(stream("https://page"))
 
         val thrown = runCatching {
-            FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+            FallbackStreamResolver(direct, page, uploads(), backgroundScope).resolve(ID, ResolvePurpose.PLAYBACK)
         }.exceptionOrNull()
 
         // The page rides the same connection; trying it would only add its own wait.
@@ -102,10 +110,121 @@ class StreamResolverChainTest {
         val page = FakeResolver(failure = AppException(AppError.ResolverBroken))
 
         val thrown = runCatching {
-            FallbackStreamResolver(direct, page).resolve(ID, ResolvePurpose.PLAYBACK)
+            FallbackStreamResolver(direct, page, uploads(), backgroundScope).resolve(ID, ResolvePurpose.PLAYBACK)
         }.exceptionOrNull()
 
         assertEquals(AppError.ResolverBroken, (thrown as AppException).error)
+    }
+
+    private class FakeSource(private val results: List<Track>) : MediaSource {
+        var searches = 0
+            private set
+
+        override suspend fun search(query: String, continuation: String?, filter: SearchFilter): SearchPage {
+            searches++
+            return SearchPage(results.map(SearchResult::TrackResult), continuation = null)
+        }
+
+        override suspend fun suggestions(query: String): List<String> = emptyList()
+        override suspend fun getTrack(id: String): Track? = null
+        override suspend fun getPlaylist(id: String, continuation: String?): Playlist? = null
+        override suspend fun getChannel(id: String, continuation: String?): Channel? = null
+        override suspend fun getRelated(id: String, continuation: String?): SearchPage = SearchPage(emptyList(), null)
+    }
+
+    private object StillClock : Clock {
+        override fun nowMillis(): Long = 0L
+        override fun elapsedRealtimeMillis(): Long = 0L
+    }
+
+    private fun uploads(source: MediaSource = FakeSource(emptyList())) = OtherUploads(source, StillClock)
+
+    private fun song(id: String, title: String = "TULUS - Teh Hijau", seconds: Int = 200) = Track(
+        id = id,
+        title = title,
+        artist = "Tulus",
+        channelId = null,
+        thumbnailUrl = null,
+        durationMs = seconds * 1_000L,
+        source = TrackSource.YOUTUBE,
+        addedAt = null,
+    )
+
+    /** Refuses every id but the ones it is given. */
+    private inner class PickyResolver(private vararg val plays: String) : StreamResolver {
+        val asked = mutableListOf<String>()
+        override suspend fun resolve(trackId: String, purpose: ResolvePurpose): ResolvedStream {
+            asked += trackId
+            if (trackId !in plays) throw AppException(AppError.PlaybackUnavailable)
+            return stream("https://$trackId")
+        }
+
+        override suspend fun invalidate(trackId: String) = Unit
+    }
+
+    @Test
+    fun `a refused song plays from another upload of it, and keeps doing so`() = runTest {
+        val direct = PickyResolver("second")
+        val page = FakeResolver(stream("https://page"))
+        val source = FakeSource(listOf(song(ID), song("wrong", "TULUS - Monokrom"), song("first"), song("second")))
+        val uploads = uploads(source).apply { remember(listOf(song(ID))) }
+        val chain = FallbackStreamResolver(direct, page, uploads, backgroundScope)
+
+        assertEquals("https://second", chain.resolve(ID, ResolvePurpose.PLAYBACK).url)
+        assertEquals("https://second", chain.resolve(ID, ResolvePurpose.PLAYBACK).url)
+
+        assertEquals(listOf(ID, "first", "second", ID, "second"), direct.asked)
+        assertEquals(1, source.searches)
+        assertEquals(0, page.calls)
+    }
+
+    @Test
+    fun `without another upload that plays the page is asked as before`() = runTest {
+        val page = FakeResolver(stream("https://page"))
+        val uploads = uploads(FakeSource(listOf(song("first")))).apply { remember(listOf(song(ID))) }
+
+        val resolved = FallbackStreamResolver(PickyResolver(), page, uploads, backgroundScope).resolve(ID, ResolvePurpose.PLAYBACK)
+
+        assertEquals("https://page", resolved.url)
+    }
+
+    @Test
+    fun `a download never takes another upload`() = runTest {
+        val page = FakeResolver(stream("https://page"))
+        val uploads = uploads(FakeSource(listOf(song("first")))).apply { remember(listOf(song(ID))) }
+
+        val resolved = FallbackStreamResolver(PickyResolver("first"), page, uploads, backgroundScope).resolve(ID, ResolvePurpose.DOWNLOAD)
+
+        assertEquals("https://page", resolved.url)
+    }
+
+    @Test
+    fun `a song that broke off while playing goes to the other upload first`() = runTest {
+        val direct = PickyResolver(ID, "first")
+        val uploads = uploads(FakeSource(listOf(song("first")))).apply { remember(listOf(song(ID))) }
+        val chain = FallbackStreamResolver(direct, FakeResolver(), uploads, backgroundScope)
+
+        assertEquals("https://$ID", chain.resolve(ID, ResolvePurpose.PLAYBACK).url)
+        uploads.distrust(ID)
+        assertEquals("https://first", chain.resolve(ID, ResolvePurpose.PLAYBACK).url)
+    }
+
+    @Test
+    fun `only the same recording counts as another upload`() {
+        fun same(wanted: Track, other: Track) = OtherUploads.isSameRecording(wanted, other)
+        val studio = song("a", "Taylor Swift - Love Story (Official Music Video)", 236)
+
+        assertTrue(same(studio, song("b", "Love Story - Taylor Swift (Lyrics)", 235)))
+        assertFalse(same(studio, song("b", "Taylor Swift - Love Story (Taylor's Version)", 236)))
+        assertFalse(same(studio, song("b", "Taylor Swift - Love Story (Live)", 236)))
+        assertFalse(same(studio, song("b", "Taylor Swift - Love Story", 260)))
+        assertFalse(same(studio, song("b", "Taylor Swift - Style", 236)))
+        assertTrue(
+            same(
+                song("a", "right now - one direction | speed up [ tiktok version ]", 166),
+                song("b", "right now // one direction (sped up)", 166),
+            ),
+        )
     }
 
     // --- OfflineFirstStreamResolver ---------------------------------------------------------
@@ -186,7 +305,7 @@ class StreamResolverChainTest {
         val direct = FakeResolver(stream("https://direct"))
         val page = FakeResolver(stream("https://page"))
 
-        offlineFirst(null, FallbackStreamResolver(direct, page)).invalidate(ID)
+        offlineFirst(null, FallbackStreamResolver(direct, page, uploads(), backgroundScope)).invalidate(ID)
 
         assertEquals(listOf(ID), direct.invalidated)
         assertEquals(listOf(ID), page.invalidated)

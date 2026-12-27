@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,7 +29,9 @@ import com.hakai.music.playback.bridge.YouTubeWebViewHost
 import com.hakai.music.playback.engines.ResolvingStreamDataSourceFactory
 import com.hakai.music.playback.focus.PlaybackFocusController
 import com.hakai.music.playback.loudness.VolumeController
+import com.hakai.music.playback.toTrack
 import com.hakai.music.source.api.StreamResolver
+import com.hakai.music.source.youtube.OtherUploads
 import com.hakai.music.widget.PlayerWidgetUpdater
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -49,6 +52,8 @@ class PlaybackService : MediaLibraryService() {
     @Inject lateinit var okHttpClient: OkHttpClient
 
     @Inject lateinit var streamResolver: StreamResolver
+
+    @Inject lateinit var otherUploads: OtherUploads
 
     @Inject lateinit var librarySessionCallback: PlaybackSessionCallback
 
@@ -145,6 +150,7 @@ class PlaybackService : MediaLibraryService() {
                 volume.attach(swapped)
                 widget.attach(swapped)
             },
+            onSongRefused = otherUploads::distrust,
         )
 
         setMediaNotificationProvider(
@@ -159,6 +165,14 @@ class PlaybackService : MediaLibraryService() {
 
         networkRecovery = NetworkRecovery(this, exoPlayer, mainLooper)
         exoPlayer.addListener(TraceListener(exoPlayer))
+        exoPlayer.addListener(
+            object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+                    otherUploads.remember(List(exoPlayer.mediaItemCount) { exoPlayer.getMediaItemAt(it).toTrack() })
+                }
+            },
+        )
         HakaiLog.info(LogArea.PLAYER) { "playback service created" }
     }
 

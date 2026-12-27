@@ -3,6 +3,7 @@ package com.hakai.music.presentation.components
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.hakai.music.domain.model.Track
+import com.hakai.music.domain.recommendation.MetadataConfidence
 import com.hakai.music.domain.recommendation.TrackMetadata
 import com.hakai.music.presentation.theme.HakaiTheme
 
@@ -20,11 +21,25 @@ fun rememberTrackNames(track: Track): TrackNames {
         if (!stage) {
             TrackNames(track.title, track.artist.orEmpty())
         } else {
-            val identity = TrackMetadata.of(track)
-            displayNames(identity.cleanTitle, identity.displayArtist, track.artist)
+            stageNames(track)
         }
     }
 }
+
+internal fun stageNames(track: Track): TrackNames {
+    val identity = TrackMetadata.of(track)
+    // A sped-up, live or cover upload is chosen for being that version, and shortening its title
+    // hid which one it was: `right now - one direction | speed up` read as `speed up`. The upload's
+    // own words stay, with whoever uploaded it, as on YouTube.
+    if (identity.variant != null || SPED_UP.containsMatchIn(track.title)) {
+        val credited = identity.displayArtist.takeIf { identity.confidence == MetadataConfidence.CREDITED }
+        return TrackNames(track.title, credited ?: track.artist.orEmpty())
+    }
+    return displayNames(identity.cleanTitle, identity.displayArtist, track.artist)
+}
+
+/** Spellings of "sped up" that [TrackMetadata] does not count as a version. */
+private val SPED_UP = Regex("""\b(?:speed\s*up|sped-?up|speed\s+version)\b""", RegexOption.IGNORE_CASE)
 
 /**
  * Titles are split as `Artist - Title`, but plenty of uploads are `Title - Artist`:

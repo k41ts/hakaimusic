@@ -50,56 +50,95 @@ class YoutubeMediaSource @Inject constructor(
 
     /**
      * Songs from YouTube Music: the real artist, duration and square album art, instead of uploads
-     * titled however the uploader liked. "All" keeps the plain search's playlists and channels
-     * after the songs. Null sends the caller to the plain search.
+     * titled however the uploader liked. "All" merges in the plain search's videos, for what only
+     * YouTube has, and keeps its playlists and channels after them; its token is
+     * `m:<music>|<web>`, either side of which may be empty. Null sends the caller to the plain search.
      */
     private suspend fun musicSearch(query: String, continuation: String?, filter: SearchFilter): SearchPage? {
         if (continuation != null && !continuation.startsWith(MUSIC_TOKEN)) return null
-        return try {
-            coroutineScope {
-                val others = if (filter == SearchFilter.ALL && continuation == null) {
-                    async { runCatching { client.search(query, null, null) }.getOrNull() }
-                } else {
-                    null
+        val all = filter == SearchFilter.ALL
+        val firstPage = continuation == null
+        val tokens = continuation?.removePrefix(MUSIC_TOKEN).orEmpty()
+        val musicToken = tokens.substringBefore('|')
+        val webToken = tokens.substringAfter('|', "")
+        return coroutineScope {
+            // Each side catches its own failure, so that one cannot cancel the other.
+            val music = if (firstPage || musicToken.isNotEmpty()) {
+                async {
+                    attempt("music search") {
+                        val response = client.music(
+                            "search",
+                            buildJsonObject {
+                                if (continuation != null) {
+                                    put("continuation", musicToken)
+                                } else {
+                                    put("query", SearchMerge.musicQuery(query))
+                                    put("params", MUSIC_SONGS_PARAMS)
+                                }
+                            },
+                        )
+                        MusicParser.tracks(response) to RendererParser.findContinuation(response)
+                    }
                 }
-                val artists = if (filter == SearchFilter.ALL && continuation == null) {
-                    async { runCatching { matchingArtists(query) }.getOrNull() }
-                } else {
-                    null
-                }
-                val response = client.music(
-                    "search",
-                    buildJsonObject {
-                        if (continuation != null) {
-                            put("continuation", continuation.removePrefix(MUSIC_TOKEN))
-                        } else {
-                            put("query", query)
-                            put("params", MUSIC_SONGS_PARAMS)
-                        }
-                    },
-                )
-                val songs = MusicParser.tracks(response)
-                if (songs.isEmpty()) {
-                    others?.cancel()
-                    artists?.cancel()
-                    return@coroutineScope null
-                }
-                val extras = others?.await()
-                    ?.let(RendererParser::parseResults)
-                    ?.filterNot { it is SearchResult.TrackResult }
-                    .orEmpty()
-                SearchPage(
-                    // The artist the search names comes first, as on Spotify.
-                    results = artists?.await().orEmpty() + songs.map(SearchResult::TrackResult) + extras,
-                    continuation = RendererParser.findContinuation(response)?.let { MUSIC_TOKEN + it },
-                )
+            } else {
+                null
             }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            HakaiLog.warn(LogArea.SEARCH, "music search failed, using the plain search", failure)
-            null
+            val web = if (all && (firstPage || webToken.isNotEmpty())) {
+                async {
+                    attempt("plain search") {
+                        val response = client.search(query, webToken.ifEmpty { null }, null)
+                        RendererParser.parseResults(response) to RendererParser.findContinuation(response)
+                    }
+                }
+            } else {
+                null
+            }
+            val artists = if (all && firstPage) {
+                async { attempt("artist search") { matchingArtists(query) } }
+            } else {
+                null
+            }
+            val found = music?.await()
+            val plain = web?.await()
+            val songs = found?.first.orEmpty()
+            val (videos, extras) = plain?.first.orEmpty().partition { it is SearchResult.TrackResult }
+            val tracks = if (all) {
+                SearchMerge.merge(query, songs, videos.filterIsInstance<SearchResult.TrackResult>().map { it.track })
+            } else {
+                songs
+            }
+            // A later page of "All" may bring only playlists, or nothing: still not a reason to start over.
+            val useless = if (all && !firstPage) {
+                found == null && plain == null
+            } else {
+                tracks.isEmpty() && extras.isEmpty()
+            }
+            if (useless) {
+                artists?.cancel()
+                return@coroutineScope null
+            }
+            val musicNext = found?.second.orEmpty()
+            val webNext = plain?.second.orEmpty()
+            SearchPage(
+                // The artist the search names comes first, as on Spotify.
+                results = artists?.await().orEmpty() + tracks.map(SearchResult::TrackResult) + extras,
+                continuation = when {
+                    musicNext.isEmpty() && webNext.isEmpty() -> null
+                    all -> "$MUSIC_TOKEN$musicNext|$webNext"
+                    else -> MUSIC_TOKEN + musicNext
+                },
+            )
         }
+    }
+
+    /** Null when [block] fails, leaving the rest of the search to carry on. */
+    private suspend fun <T> attempt(what: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (failure: Exception) {
+        HakaiLog.warn(LogArea.SEARCH, "$what failed", failure)
+        null
     }
 
     override suspend fun suggestions(query: String): List<String> =
