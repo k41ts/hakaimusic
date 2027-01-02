@@ -1,0 +1,7 @@
+# A music player has nothing for crawlers to read, and every page a crawler renders pulls the
+# whole app bundle and its API calls: one AI crawler alone sent about 240k requests a day.
+User-agent: Reflectionbot
+Disallow: /
+
+User-agent: *
+Disallow: /api/
