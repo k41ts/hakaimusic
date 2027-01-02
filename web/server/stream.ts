@@ -10,6 +10,7 @@
  * and follows up for the rest, so the cap costs nothing in playback and keeps each invocation
  * short and small — which is what a serverless host needs.
  */
+import { forbidden, fromOwnPage } from './origin.ts'
 import { playerForStreaming, resetClientConfig, UpstreamError, VISIONOS, type Json } from './innertube.ts'
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
@@ -132,6 +133,7 @@ async function fetchRange(stream: ResolvedStream, start: number, end: number): P
 
 export async function handleStream(request: Request): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('method not allowed', { status: 405 })
+  if (!fromOwnPage(request)) return forbidden()
   const id = new URL(request.url).searchParams.get('id') ?? ''
   if (!VIDEO_ID.test(id)) return new Response('bad id', { status: 400 })
 

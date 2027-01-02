@@ -8,6 +8,7 @@ import { innertube, suggestions, UpstreamError } from './innertube.ts'
 import { artistPhoto, artistSongs, MUSIC_SONGS_PARAMS, music, parseMusicTracks, searchArtists, videoLyrics } from './music.ts'
 import { findContinuation, headerThumbnail, headerTitle, parseResults, parseTracks } from './parse.ts'
 import { mergeTracks, songsQuery } from './search.ts'
+import { forbidden, fromOwnPage } from './origin.ts'
 import type { ChannelSummary, RemoteCollection, SearchFilter, SearchPage } from '../src/lib/types.ts'
 
 const FILTER_PARAMS: Record<SearchFilter, string | null> = {
@@ -209,6 +210,7 @@ function json(body: unknown, status: number, maxAge = 0): Response {
 
 export async function handle(request: Request): Promise<Response> {
   if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+  if (!fromOwnPage(request)) return forbidden()
   try {
     const { body, maxAge } = await route(new URL(request.url))
     return json(body, 200, maxAge)

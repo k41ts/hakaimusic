@@ -74,7 +74,7 @@ describe('handleStream with a visitor id that went bad', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     try {
-      const response = await handleStream(new Request('http://x/api/stream?id=abcdefghijk', { headers: { range: 'bytes=-2' } }))
+      const response = await handleStream(new Request('http://x/api/stream?id=abcdefghijk', { headers: { range: 'bytes=-2', 'sec-fetch-site': 'same-origin' } }))
       expect(response.status).toBe(206)
       expect(scrapes).toBe(2)
       expect(mints).toBe(2)

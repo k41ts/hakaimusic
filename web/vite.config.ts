@@ -8,9 +8,13 @@ import { handleStream } from './server/stream.ts'
 function devApi(): Plugin {
   const adapt = (handler: (request: Request) => Promise<Response>) => async (req: IncomingMessage & { originalUrl?: string }, res: ServerResponse) => {
     try {
+      // The browser's own headers, so the same-origin check sees what it sees on Vercel.
       const headers = new Headers()
-      if (req.headers.range) headers.set('range', req.headers.range)
-      const url = `http://localhost${req.originalUrl ?? req.url ?? ''}`
+      for (const name of ['range', 'sec-fetch-site', 'origin', 'referer']) {
+        const value = req.headers[name]
+        if (typeof value === 'string') headers.set(name, value)
+      }
+      const url = `http://${req.headers.host ?? 'localhost'}${req.originalUrl ?? req.url ?? ''}`
       const response = await handler(new Request(url, { method: req.method, headers }))
       res.statusCode = response.status
       response.headers.forEach((value, key) => res.setHeader(key, value))
